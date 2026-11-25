@@ -1,0 +1,3 @@
+# Local development: GUI deps plus everything the smoke tests need
+# (scripts/smoke_test.py and scripts/web_smoke.py use requests).
+-r requirements-gui.txt

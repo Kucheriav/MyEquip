@@ -1,15 +1,15 @@
-fastapi
-uvicorn
-sqlalchemy
-pydantic
-pydantic-settings
-email-validator
-pymysql
-cryptography
-bcrypt
-pyjwt
-requests
-jinja2
-httpx
-python-multipart
-PyQt6
+# Server runtime (FastAPI + MySQL). Install this on the VPS.
+# The desktop client and tests need requirements-gui.txt / requirements-dev.txt.
+fastapi==0.121.3
+uvicorn==0.38.0
+sqlalchemy==2.0.44
+pydantic==2.12.4
+pydantic-settings==2.16.3
+email-validator==2.4.0
+pymysql==1.2.4
+cryptography==50.0.2
+bcrypt==5.0.0
+pyjwt==2.15.1
+jinja2==3.1.6
+httpx==0.28.1
+python-multipart==0.0.34

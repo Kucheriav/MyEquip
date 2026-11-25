@@ -1,0 +1,21 @@
+[Unit]
+Description=MyEquip backup (MySQL dump + uploaded photos)
+Documentation=file:/srv/myequip/docs/deploy.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/srv/myequip
+Nice=10
+IOSchedulingClass=idle
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/myequip/.venv/bin/python /srv/myequip/scripts/backup.py --backup-dir /var/backups/myequip --keep-days 14
+
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/backups/myequip

@@ -5,3 +5,4 @@ __pycache__/
 .idea/
 logs/
 data/
+invite_code.txt

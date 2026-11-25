@@ -1,0 +1,4 @@
+# Desktop client: same runtime as the server plus PyQt6 and requests.
+-r requirements.txt
+PyQt6==6.10.2
+requests==2.33.0

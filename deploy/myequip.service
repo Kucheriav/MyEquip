@@ -1,0 +1,28 @@
+[Unit]
+Description=MyEquip equipment tracker (FastAPI + web UI)
+Documentation=https://github.com/your-org/MyEquip
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=myequip
+Group=myequip
+WorkingDirectory=/srv/myequip
+ExecStart=/srv/myequip/.venv/bin/uvicorn app.main:app \
+    --host 127.0.0.1 --port 8000 --workers 1 \
+    --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+
+# The app writes logs/ and data/ inside WorkingDirectory and creates
+# invite_code.txt there on the first run.
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
