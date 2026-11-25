@@ -53,7 +53,7 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>Предмет</th>
+          <th class="col-name">Предмет</th>
           <th>Откуда</th>
           <th>Куда</th>
           <th>Дата</th>
@@ -66,7 +66,7 @@
         {% for row in rows %}
         <tr>
           <td>{{ row.id }}</td>
-          <td>{{ row.item_name }}</td>
+          <td class="col-name">{{ row.item_name }}</td>
           <td>{{ row.from_name or '—' }}</td>
           <td>{{ row.to_name or '—' }}</td>
           <td>{{ row.date }}</td>

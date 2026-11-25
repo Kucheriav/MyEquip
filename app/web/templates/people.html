@@ -101,7 +101,7 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>ФИО</th>
+          <th class="col-name">ФИО</th>
           <th>Клубы</th>
           <th>Телефон</th>
           <th>Почта</th>
@@ -114,7 +114,7 @@
         {% for row in rows %}
         <tr>
           <td>{{ row.id }}</td>
-          <td>{{ row.surname }} {{ row.name }} {{ row.last_name or '' }}</td>
+          <td class="col-name">{{ row.surname }} {{ row.name }} {{ row.last_name or '' }}</td>
           <td>{{ row.clubs_text or '—' }}</td>
           <td>{{ row.phone }}</td>
           <td>{{ row.email or '—' }}</td>

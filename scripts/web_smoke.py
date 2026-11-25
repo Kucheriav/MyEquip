@@ -601,6 +601,20 @@ def main():
     check("pagination moves to the second page",
           "Страница 2" in second_page.text and "Назад" in second_page.text)
 
+    # ---------- 10b. Mobile layout hooks ----------
+    check("pages declare a mobile viewport", 'name="viewport"' in search_hit.text)
+    css = browser.get(f"{BASE_URL}/static/app.css")
+    expect("stylesheet is served", css, 200)
+    check("stylesheet has the mobile breakpoints",
+          "@media (max-width: 720px)" in css.text
+          and "@media (max-width: 560px)" in css.text
+          and "@media (max-width: 400px)" in css.text)
+    check("the name column is sticky on narrow screens",
+          ".col-name" in css.text and "position: sticky" in css.text)
+    check("list tables mark the name column",
+          'class="col-name"' in search_hit.text
+          and 'class="col-name"' in people_hit.text)
+
     # ---------- 11. Protection ----------
     no_csrf = browser.post(f"{BASE_URL}/app/distributions", allow_redirects=False, data={
         "item_id": item_id, "getter_id": tourist_id,

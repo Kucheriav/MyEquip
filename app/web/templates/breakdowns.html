@@ -52,7 +52,7 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>Предмет</th>
+          <th class="col-name">Предмет</th>
           <th>Описание</th>
           <th>Дата поломки</th>
           <th>Отремонтирована</th>
@@ -64,7 +64,7 @@
         {% for row in rows %}
         <tr>
           <td>{{ row.id }}</td>
-          <td>{{ row.item_name }}</td>
+          <td class="col-name">{{ row.item_name }}</td>
           <td>{{ row.comment }}</td>
           <td>{{ row.date }}</td>
           <td>

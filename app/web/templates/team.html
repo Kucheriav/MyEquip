@@ -77,13 +77,13 @@
   <div class="scroll">
     <table>
       <thead>
-        <tr><th>ID</th><th>ФИО</th><th>Телефон</th><th></th></tr>
+        <tr><th>ID</th><th class="col-name">ФИО</th><th>Телефон</th><th></th></tr>
       </thead>
       <tbody>
         {% for member in storekeepers %}
         <tr>
           <td>{{ member.user_id }}</td>
-          <td>
+          <td class="col-name">
             {% if member.user %}{{ member.user.surname }} {{ member.user.name }}
             {% else %}—{% endif %}
           </td>

@@ -61,7 +61,7 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>Название</th>
+          <th class="col-name">Название</th>
           <th>Клуб</th>
           <th>Категория</th>
           <th>Склад</th>
@@ -75,7 +75,7 @@
         {% for item in items %}
         <tr>
           <td>{{ item.id }}</td>
-          <td>
+          <td class="col-name">
             <div class="name-cell">
               {% if cover_by_item.get(item.id) %}
               <img class="thumb"
