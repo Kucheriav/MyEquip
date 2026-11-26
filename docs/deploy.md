@@ -87,12 +87,38 @@ sudo -u myequip nano .env
 - `TRUST_PROXY=true` — клиентский IP берётся из `X-Forwarded-For` nginx;
 - `WEB_COOKIE_SECURE=true` — **только после** того, как заработал HTTPS
   (иначе браузер не пришлёт cookie и вход будет сбрасываться);
-- `DATA_DIR=data` — сюда попадут фотографии, каталог входит в бэкап.
+- `DATA_DIR=data` — сюда попадут фотографии, каталог входит в бэкап;
+- `AUTO_CREATE_TABLES=false` — схему применяет Alembic, а не приложение.
 
 `PASSWORD_SALT` нельзя менять после регистрации первого пользователя:
 пароли перестанут проверяться.
 
-## 6. Первый запуск и схема БД
+## 6. Схема БД и первый запуск
+
+Схемой управляет Alembic. На чистой базе:
+
+```bash
+cd /srv/myequip
+sudo -u myequip .venv/bin/alembic upgrade head
+sudo -u myequip .venv/bin/alembic current
+```
+
+Команда создаст все таблицы и служебную `alembic_version`. Убедитесь, что
+в `.env` стоит `AUTO_CREATE_TABLES=false`: приложение не должно менять
+схему само.
+
+Если база уже существовала до подключения Alembic (таблицы созданы
+старым `create_all`), **не** выполняйте `upgrade`, а один раз отметьте
+текущую ревизию и проверьте отсутствие расхождений:
+
+```bash
+sudo -u myequip .venv/bin/alembic stamp head
+sudo -u myequip .venv/bin/alembic check   # No new upgrade operations detected
+```
+
+Перед любым изменением схемы делайте бэкап (шаг 10).
+
+Затем проверьте запуск и наличие кода первого руководителя:
 
 ```bash
 cd /srv/myequip
@@ -100,29 +126,16 @@ sudo -u myequip .venv/bin/uvicorn app.main:app \
     --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-При старте приложение создаёт отсутствующие таблицы. Если база пустая,
-в каталоге проекта появляется `invite_code.txt` с одноразовым кодом
-первого руководителя:
+На пустой базе в каталоге проекта появляется `invite_code.txt`:
 
 ```bash
 sudo -u myequip cat /srv/myequip/invite_code.txt
-```
-
-Проверьте, что приложение отвечает, и остановите временный uvicorn
-(`Ctrl+C`):
-
-```bash
 curl -fsS http://127.0.0.1:8000/health
 ```
 
-Регистрация первого руководителя выполняется после настройки nginx и
-HTTPS (шаг 8), чтобы пароль и сессия сразу шли по защищённому каналу.
-
-> **Схема БД.** Сейчас таблицы создаются через SQLAlchemy `create_all`.
-> Alembic в проекте пока не подключён (локальная среда разработки была
-> без доступа к PyPI). До его появления изменения схемы на сервере
-> применяются вручную, а перед обновлением кода делается бэкап. Переход
-> на Alembic планируется отдельным шагом.
+Остановите временный uvicorn (`Ctrl+C`). Регистрация первого
+руководителя выполняется после настройки nginx и HTTPS (шаг 8), чтобы
+пароль и сессия сразу шли по защищённому каналу.
 
 ## 7. systemd
 
@@ -278,9 +291,15 @@ sudo systemctl start myequip-backup.service   # свежий бэкап
 cd /srv/myequip
 sudo -u myequip git pull
 sudo -u myequip .venv/bin/pip install -r requirements.txt
+sudo -u myequip .venv/bin/alembic upgrade head
+sudo -u myequip .venv/bin/alembic check
 sudo systemctl restart myequip
 curl -fsS http://127.0.0.1:8000/health
 ```
+
+`alembic check` должен ответить «No new upgrade operations detected».
+Если он показывает операции, значит модель изменили без миграции —
+деплой останавливается, пока миграция не добавлена.
 
 После обновления проверьте `/srv/myequip/logs/errors.log`. Если появился
 `errors.log` — откатитесь на предыдущий коммит и восстановите бэкап.
@@ -305,6 +324,7 @@ curl -fsS http://127.0.0.1:8000/health
 - [ ] вход, создание клуба/склада/категории/вещи, выдача и возврат;
 - [ ] загрузка фото, миниатюра в списке, удаление фото;
 - [ ] `AUTH_ENABLED=true`, `TRUST_PROXY=true`, `WEB_COOKIE_SECURE=true`;
+- [ ] `alembic current` показывает `0001_initial`, `alembic check` чист;
 - [ ] `ufw` закрывает 8000 и 3306;
 - [ ] бэкап создаётся и восстанавливается на тестовой базе;
 - [ ] `errors.log` отсутствует или пуст;

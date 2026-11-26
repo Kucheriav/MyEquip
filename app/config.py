@@ -25,6 +25,9 @@ class Config(BaseSettings):
     LOG_LEVEL: str = "INFO"
     LOG_RETENTION_DAYS: int = 14
     LOG_SLOW_MS: int = 500
+    # Create missing tables on startup. Keep true for local development and
+    # smoke tests; production is managed by Alembic and sets this to false.
+    AUTO_CREATE_TABLES: bool = True
     # Trust X-Forwarded-For (only enable behind nginx/Caddy)
     TRUST_PROXY: bool = False
     # Uploaded photos (kept outside the database; back up this folder too)

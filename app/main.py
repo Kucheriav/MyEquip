@@ -87,8 +87,11 @@ async def log_requests(request: Request, call_next):
     response.headers["X-Request-ID"] = request_id
     return response
 
-# Create all database tables, then generate the first invite code if the DB is empty
-create_all_tables()
+# Apply the schema (development/tests) and generate the first invite code if
+# the database is empty. Production sets AUTO_CREATE_TABLES=false and runs
+# `alembic upgrade head` before starting.
+if config.AUTO_CREATE_TABLES:
+    create_all_tables()
 bootstrap_invite_if_empty()
 
 # Include routers

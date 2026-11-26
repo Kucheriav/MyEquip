@@ -43,9 +43,10 @@ cp .env.example .env                            # заполнить DB_* и с�
 
 ## Деплой
 
-Пошаговая инструкция: [docs/deploy.md](docs/deploy.md). Готовые файлы —
-в `deploy/`: systemd-юниты, nginx и ежедневный бэкап
-(`scripts/backup.py`).
+Пошаговая инструкция: [docs/deploy.md](docs/deploy.md). Схема БД
+управляется Alembic (`alembic upgrade head`; на существующей базе —
+однократный `alembic stamp head`). Готовые файлы — в `deploy/`:
+systemd-юниты, nginx и ежедневный бэкап (`scripts/backup.py`).
 
 Зависимости разделены: `requirements.txt` — сервер,
 `requirements-gui.txt` — рабочее место, `requirements-dev.txt` — тесты.
