@@ -12,7 +12,7 @@ from app.schemas.distribution_schema import (
 )
 from app.services import distribution_service, access_service, BusinessRuleError
 from app.dependencies import require_auth
-from app.models import Distribution, Item, User
+from app.models import ACTIVE_DISTRIBUTION_STATUSES, Distribution, Item, User
 
 router = APIRouter(prefix="/api/distributions", tags=["distributions"], dependencies=[Depends(require_auth)])
 distribution_crud = DistributionCRUD()
@@ -145,11 +145,15 @@ def get_active_distributions(
     current_user: User | None = Depends(require_auth),
     db: Session = Depends(get_db),
 ):
-    """Get all active distributions of your clubs"""
+    """Get all active distributions of your clubs.
+
+    A prolonged issue ("extended") is still active: the item has not
+    been returned yet, so it must keep showing up on the issue list.
+    """
     query = (
         db.query(Distribution)
         .join(Item, Item.id == Distribution.item_id)
-        .filter(Distribution.status == "issued")
+        .filter(Distribution.status.in_(ACTIVE_DISTRIBUTION_STATUSES))
     )
     query = access_service.filter_by_clubs(query, Item.club_id, db, current_user)
     return query.all()

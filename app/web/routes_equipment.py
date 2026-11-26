@@ -12,11 +12,31 @@ from app import labels
 from app.config import config
 from app.web import auth, bff
 from app.web.common import (
-    ITEM_STATUSES, club_members, club_storages, csrf_error, fio, is_staff,
+    ACTIVE_DISTRIBUTION_STATUSES, ITEM_STATUSES, active_by_item, all_pages,
+    club_members, club_storages, csrf_error, fio, is_staff, overdue_days,
     page_request, pager, render, redirect, with_query,
+)
+from app.web.export import (
+    csv_response, export_date, export_filename, json_response, now_iso,
 )
 
 router = APIRouter(include_in_schema=False)
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _forbidden() -> Response:
+    """Downloads are not HTML pages, so a non-staff user gets a plain 403."""
+    return Response(
+        "Недостаточно прав", status_code=403,
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+def _wanted_format(value: Optional[str]) -> str:
+    return "json" if (value or "").lower() == "json" else "csv"
 
 
 def _staff_clubs(user: dict, clubs: list) -> list:
@@ -90,6 +110,100 @@ def _property_rows(entries: list, parameter_names: dict,
     ]
 
 
+def _property_pairs(entries: list, parameter_names: dict,
+                    value_texts: dict) -> dict[int, list[dict]]:
+    """Properties grouped by item, structured for the JSON export."""
+    result: dict[int, list[dict]] = {}
+    for entry in entries or []:
+        result.setdefault(entry["item_id"], []).append({
+            "name": parameter_names.get(entry["parameter_id"], ""),
+            "value": _property_value_text(entry, value_texts),
+        })
+    return result
+
+
+def _property_text(pairs: list) -> str:
+    return "; ".join(f"{pair['name']} — {pair['value']}" for pair in pairs)
+
+
+def _item_export_records(items: list, club_names: dict, category_names: dict,
+                         storage_names: dict, property_pairs: dict,
+                         active_items: dict, users_by_id: dict) -> list[dict]:
+    records = []
+    for item in items:
+        issue = active_items.get(item["id"]) or {}
+        getter = users_by_id.get(issue.get("getter_id")) or {}
+        records.append({
+            "id": item["id"],
+            "name": item.get("name") or "",
+            "club": club_names.get(item.get("club_id"), ""),
+            "category": category_names.get(item.get("category_id"), ""),
+            "storage": storage_names.get(item.get("storage_id"), ""),
+            "status": item.get("status") or "",
+            "status_label": labels.translate_status(item.get("status")),
+            "serial_number": item.get("serial_number") or "",
+            "properties": property_pairs.get(item["id"], []),
+            "issued_to": fio(getter),
+            "issued_to_phone": getter.get("phone") or "",
+            "expiration_date": issue.get("expiration_date") or "",
+            "overdue_days": overdue_days(issue),
+        })
+    return records
+
+
+def _active_export_records(records: list, items_by_id: dict, club_names: dict,
+                           storage_names: dict, users_by_id: dict) -> list[dict]:
+    result = []
+    for record in records:
+        item = items_by_id.get(record["item_id"]) or {}
+        getter = users_by_id.get(record.get("getter_id")) or {}
+        giver = users_by_id.get(record.get("giver_id")) or {}
+        result.append({
+            "id": record["id"],
+            "item_id": record["item_id"],
+            "item_name": item.get("name") or "",
+            "club": club_names.get(item.get("club_id"), ""),
+            "storage": storage_names.get(item.get("storage_id"), ""),
+            "getter": fio(getter),
+            "getter_phone": getter.get("phone") or "",
+            "giver": fio(giver),
+            "date": record.get("date") or "",
+            "expiration_date": record.get("expiration_date") or "",
+            "overdue_days": overdue_days(record),
+            "status": record.get("status") or "",
+            "status_label": labels.translate_status(record.get("status")),
+            "comment": record.get("comment") or "",
+        })
+    result.sort(key=lambda row: (
+        -row["overdue_days"], row["expiration_date"] or "9999-12-31",
+        row["id"]))
+    return result
+
+
+def _distribution_rows(records: list, items_by_id: dict, club_names: dict,
+                       storage_names: dict, user_names: dict,
+                       users_by_id: dict, storages: list) -> list[dict]:
+    rows = []
+    for record in records:
+        item = items_by_id.get(record["item_id"], {})
+        getter = users_by_id.get(record.get("getter_id")) or {}
+        rows.append({
+            **record,
+            "item_name": item.get("name", ""),
+            "item_club_id": item.get("club_id"),
+            "item_club_name": club_names.get(item.get("club_id"), ""),
+            "item_storage_id": item.get("storage_id"),
+            "storage_name": storage_names.get(item.get("storage_id"), ""),
+            "giver_name": user_names.get(record.get("giver_id"), ""),
+            "getter_name": user_names.get(record.get("getter_id"), ""),
+            "getter_phone": getter.get("phone", ""),
+            "accepter_name": user_names.get(record.get("accepter_id"), ""),
+            "accept_storages": club_storages(storages, item.get("club_id")),
+            "overdue_days": overdue_days(record),
+        })
+    return rows
+
+
 @router.get("/app")
 async def app_index():
     return redirect("/app/items")
@@ -116,6 +230,7 @@ async def items_page(
     _, parameters = await bff.get("/api/parameters/", token)
     _, values = await bff.get("/api/values/", token)
     _, covers = await bff.get("/api/item-photos/covers", token)
+    _, active = await bff.get("/api/distributions/active/", token)
     code, items = await bff.get(
         "/api/items/", token, club_id=club_id, storage_id=storage_id, status=status,
         q=q, skip=skip, limit=limit)
@@ -127,16 +242,25 @@ async def items_page(
 
     parameter_names = {p["id"]: p["name"] for p in parameters or []}
     value_texts = {v["id"]: v["value"] for v in values or []}
-    props_by_item: dict[int, list] = {}
-    for entry in item_parameters or []:
-        name = parameter_names.get(entry["parameter_id"], "")
-        text = _property_value_text(entry, value_texts)
-        props_by_item.setdefault(entry["item_id"], []).append(f"{name} — {text}")
+    property_pairs = _property_pairs(
+        item_parameters or [], parameter_names, value_texts)
+    props_by_item = {
+        item_id: _property_text(pairs)
+        for item_id, pairs in property_pairs.items()
+    }
+    overdue_by_item = {}
+    for item_id, issue in active_by_item(_as_list(active)).items():
+        days = overdue_days(issue)
+        if days:
+            overdue_by_item[item_id] = days
 
     pager_data = pager(
         items, page, "/app/items",
         q=q, club_id=club_id, storage_id=storage_id, status=status,
     )
+    export_params = {
+        "club_id": club_id, "storage_id": storage_id, "status": status, "q": q,
+    }
 
     return render(
         request, "items.html", user=user, active="items",
@@ -147,10 +271,77 @@ async def items_page(
         category_names={c["id"]: c.get("title", "") for c in categories or []},
         props_by_item=props_by_item,
         cover_by_item=cover_by_item,
+        overdue_by_item=overdue_by_item,
+        export_csv_url=with_query(
+            "/app/items/export", format="csv", **export_params),
+        export_json_url=with_query(
+            "/app/items/export", format="json", **export_params),
         filters={"club_id": club_id, "storage_id": storage_id, "status": status},
         q=q or "",
         api_error=bff.error_detail(items) if code >= 400 else None,
     )
+
+
+@router.get("/app/items/export")
+async def export_items(
+    request: Request,
+    user: dict = Depends(auth.require_user),
+    club_id: Optional[int] = None,
+    storage_id: Optional[int] = None,
+    status: Optional[str] = None,
+    q: Optional[str] = None,
+    format: str = "csv",
+):
+    """Download the equipment list, honouring the filters of the page."""
+    if not is_staff(user):
+        return _forbidden()
+
+    token = auth.session_token(request)
+    fmt = _wanted_format(format)
+
+    items = await all_pages(
+        "/api/items/", token, club_id=club_id, storage_id=storage_id,
+        status=status, q=q)
+    clubs = await all_pages("/api/clubs/", token)
+    storages = await all_pages("/api/storages/", token)
+    categories = await all_pages("/api/categories/", token)
+    parameters = await all_pages("/api/parameters/", token)
+    values = await all_pages("/api/values/", token)
+    item_parameters = await all_pages("/api/item-parameters/", token)
+    users = await all_pages("/api/users/", token)
+    _, active = await bff.get("/api/distributions/active/", token)
+
+    parameter_names = {p["id"]: p["name"] for p in parameters}
+    value_texts = {v["id"]: v["value"] for v in values}
+    records = _item_export_records(
+        items,
+        {club["id"]: club["name"] for club in clubs},
+        {category["id"]: category.get("title", "") for category in categories},
+        {storage["id"]: storage["name"] for storage in storages},
+        _property_pairs(item_parameters, parameter_names, value_texts),
+        active_by_item(_as_list(active)),
+        {entry["id"]: entry for entry in users},
+    )
+
+    if fmt == "json":
+        return json_response(
+            {"generated_at": now_iso(), "count": len(records),
+             "items": records},
+            export_filename("items", fmt),
+        )
+
+    rows = [
+        [
+            record["id"], record["name"], record["club"],
+            record["category"], record["storage"], record["status_label"],
+            record["serial_number"], _property_text(record["properties"]),
+            record["issued_to"], export_date(record["expiration_date"]),
+            record["overdue_days"] or "",
+        ]
+        for record in records
+    ]
+    return csv_response(
+        labels.EXPORT_ITEM_HEADERS, rows, export_filename("items", fmt))
 
 
 @router.get("/app/distributions")
@@ -158,27 +349,25 @@ async def distributions_page(
     request: Request,
     user: dict = Depends(auth.require_user),
     item_id: Optional[int] = None,
+    view: Optional[str] = None,
 ):
     if not is_staff(user):
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
     page, skip, limit = page_request(request)
-    _, clubs = await bff.get("/api/clubs/", token)
-    _, storages = await bff.get("/api/storages/", token)
-    _, items = await bff.get("/api/items/", token)
-    _, users = await bff.get("/api/users/", token)
-    _, distributions = await bff.get(
-        "/api/distributions/", token, skip=skip, limit=limit)
-
-    storages = storages or []
-    items = items if isinstance(items, list) else []
-    users = users if isinstance(users, list) else []
-    distributions = distributions if isinstance(distributions, list) else []
+    view = "active" if view == "active" else "history"
+    clubs = await all_pages("/api/clubs/", token)
+    storages = await all_pages("/api/storages/", token)
+    items = await all_pages("/api/items/", token)
+    users = await all_pages("/api/users/", token)
 
     items_by_id = {item["id"]: item for item in items}
+    users_by_id = {entry["id"]: entry for entry in users}
+    club_names = {club["id"]: club["name"] for club in clubs}
     storage_names = {storage["id"]: storage["name"] for storage in storages}
-    user_names = {entry["id"]: fio(entry) for entry in users}
+    user_names = {
+        entry_id: fio(entry) for entry_id, entry in users_by_id.items()}
 
     available_items = [item for item in items if item.get("status") == "available"]
     selected_item = items_by_id.get(item_id) if item_id else None
@@ -187,31 +376,90 @@ async def distributions_page(
     selected_club_id = selected_item.get("club_id") if selected_item else None
     getters = club_members(users, selected_club_id)
 
-    pager_data = pager(distributions, page, "/app/distributions")
-    rows = []
-    for record in pager_data["rows"]:
-        item = items_by_id.get(record["item_id"], {})
-        rows.append({
-            **record,
-            "item_name": item.get("name", ""),
-            "item_club_id": item.get("club_id"),
-            "item_storage_id": item.get("storage_id"),
-            "storage_name": storage_names.get(item.get("storage_id"), ""),
-            "giver_name": user_names.get(record.get("giver_id"), ""),
-            "getter_name": user_names.get(record.get("getter_id"), ""),
-            "accepter_name": user_names.get(record.get("accepter_id"), ""),
-            "accept_storages": club_storages(storages, item.get("club_id")),
-        })
+    pager_data = None
+    if view == "active":
+        _, active_records = await bff.get("/api/distributions/active/", token)
+        rows = _distribution_rows(
+            _as_list(active_records), items_by_id, club_names, storage_names,
+            user_names, users_by_id, storages)
+        rows.sort(key=lambda row: (
+            -row["overdue_days"], row["expiration_date"] or "9999-12-31",
+            row["id"]))
+    else:
+        _, distributions = await bff.get(
+            "/api/distributions/", token, skip=skip, limit=limit)
+        pager_data = pager(
+            _as_list(distributions), page, "/app/distributions")
+        rows = _distribution_rows(
+            pager_data["rows"], items_by_id, club_names, storage_names,
+            user_names, users_by_id, storages)
 
     return render(
         request, "distributions.html", user=user, active="distributions",
+        view=view,
         available_items=available_items, selected_item=selected_item,
         selected_club_id=selected_club_id, getters=getters,
-        storage_names=storage_names, rows=rows, pager=pager_data,
+        club_names=club_names, storage_names=storage_names,
+        rows=rows, pager=pager_data,
+        active_count=len(rows) if view == "active" else None,
+        overdue_count=sum(1 for row in rows if row["overdue_days"]),
+        export_csv_url=with_query(
+            "/app/distributions/active/export", format="csv"),
+        export_json_url=with_query(
+            "/app/distributions/active/export", format="json"),
         today=date.today().isoformat(),
         default_expiration=(date.today() + timedelta(days=14)).isoformat(),
         me_id=user["id"],
     )
+
+
+@router.get("/app/distributions/active/export")
+async def export_active_distributions(
+    request: Request,
+    user: dict = Depends(auth.require_user),
+    format: str = "csv",
+):
+    """Download everything that is issued right now (issued + extended)."""
+    if not is_staff(user):
+        return _forbidden()
+
+    token = auth.session_token(request)
+    fmt = _wanted_format(format)
+
+    _, active = await bff.get("/api/distributions/active/", token)
+    items = await all_pages("/api/items/", token)
+    clubs = await all_pages("/api/clubs/", token)
+    storages = await all_pages("/api/storages/", token)
+    users = await all_pages("/api/users/", token)
+
+    records = _active_export_records(
+        _as_list(active),
+        {item["id"]: item for item in items},
+        {club["id"]: club["name"] for club in clubs},
+        {storage["id"]: storage["name"] for storage in storages},
+        {entry["id"]: entry for entry in users},
+    )
+
+    if fmt == "json":
+        return json_response(
+            {"generated_at": now_iso(), "count": len(records),
+             "distributions": records},
+            export_filename("issued", fmt),
+        )
+
+    rows = [
+        [
+            record["id"], record["item_id"], record["item_name"],
+            record["club"], record["storage"], record["getter"],
+            record["getter_phone"], record["giver"],
+            export_date(record["date"]),
+            export_date(record["expiration_date"]),
+            record["overdue_days"] or "", record["comment"],
+        ]
+        for record in records
+    ]
+    return csv_response(
+        labels.EXPORT_ACTIVE_HEADERS, rows, export_filename("issued", fmt))
 
 
 @router.get("/app/distributions/getters")
@@ -276,13 +524,16 @@ async def accept_item(
     storage_id: Optional[int] = Form(None),
     accepting_date: str = Form(""),
     comment: str = Form(""),
+    view: str = Form(""),
     csrf_token: str = Form(""),
     user: dict = Depends(auth.require_user),
 ):
     if not auth.check_csrf(request, csrf_token):
         return csrf_error(request)
+    back_view = "active" if view == "active" else None
     if not is_staff(user):
-        return redirect("/app/distributions", error="Недостаточно прав")
+        return redirect("/app/distributions", view=back_view,
+                        error="Недостаточно прав")
 
     from app.web.common import parse_date
 
@@ -299,8 +550,9 @@ async def accept_item(
         f"/api/distributions/{distribution_id}/return",
         auth.session_token(request), payload)
     if status != 200:
-        return redirect("/app/distributions", error=bff.error_detail(data))
-    return redirect("/app/distributions", ok="accepted")
+        return redirect("/app/distributions", view=back_view,
+                        error=bff.error_detail(data))
+    return redirect("/app/distributions", view=back_view, ok="accepted")
 
 
 # ---------- item create / edit ----------
@@ -525,10 +777,6 @@ async def update_item(
 
 
 # ---------- item card ----------
-def _as_list(value) -> list:
-    return value if isinstance(value, list) else []
-
-
 @router.get("/app/items/{item_id}")
 async def item_card_page(
     request: Request,
@@ -566,7 +814,8 @@ async def item_card_page(
     distributions = sorted(
         _as_list(distributions), key=lambda row: row["id"], reverse=True)
     active_distribution = next(
-        (row for row in distributions if row.get("status") == "issued"), None)
+        (row for row in distributions
+         if row.get("status") in ACTIVE_DISTRIBUTION_STATUSES), None)
 
     return render(
         request, "item_card.html", user=user, active="items",

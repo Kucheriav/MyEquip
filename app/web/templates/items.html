@@ -6,9 +6,13 @@
 <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
   <div>
     <h2 style="margin:0">Учёт снаряжения</h2>
-    <p class="hint" style="margin:4px 0 0">Фильтры применяются к списку ниже.</p>
+    <p class="hint" style="margin:4px 0 0">Фильтры применяются к списку и к выгрузке.</p>
   </div>
-  <a class="button" href="/app/items/new">Добавить снаряжение</a>
+  <div class="grid">
+    <a class="button secondary" href="{{ export_csv_url }}">Excel (CSV)</a>
+    <a class="button secondary" href="{{ export_json_url }}">JSON</a>
+    <a class="button" href="/app/items/new">Добавить снаряжение</a>
+  </div>
 </div>
 
 {% if api_error %}<div class="flash error">{{ api_error }}</div>{% endif %}
@@ -73,7 +77,7 @@
       </thead>
       <tbody>
         {% for item in items %}
-        <tr>
+        <tr class="{{ 'overdue' if overdue_by_item.get(item.id) }}">
           <td>{{ item.id }}</td>
           <td class="col-name">
             <div class="name-cell">
@@ -90,9 +94,16 @@
           <td>{{ club_names.get(item.club_id, '—') }}</td>
           <td>{{ category_names.get(item.category_id, '—') }}</td>
           <td>{{ storage_names.get(item.storage_id, '—') }}</td>
-          <td><span class="badge {{ item.status }}">{{ translate_status(item.status) }}</span></td>
+          <td>
+            <div class="badge-row">
+              <span class="badge {{ item.status }}">{{ translate_status(item.status) }}</span>
+              {% if overdue_by_item.get(item.id) %}
+              <span class="badge overdue">{{ overdue_label }} · {{ overdue_by_item[item.id] }} дн.</span>
+              {% endif %}
+            </div>
+          </td>
           <td>{{ item.serial_number or '—' }}</td>
-          <td class="hint">{{ (props_by_item.get(item.id) or [])|join(', ') or '—' }}</td>
+          <td class="hint">{{ props_by_item.get(item.id) or '—' }}</td>
           <td><a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a></td>
         </tr>
         {% endfor %}

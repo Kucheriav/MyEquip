@@ -551,6 +551,14 @@ distribution_id = distribution["id"]
 issued_item = requests.get(f"{BASE_URL}/items/{item_id}", headers=sk_auth).json()
 expect("item status is 'issued' after issue", issued_item["status"] == "issued", issued_item["status"])
 
+extended = requests.put(f"{BASE_URL}/distributions/{distribution_id}", headers=auth,
+                        json={"status": "extended"})
+expect("leader extends the issue", extended.status_code == 200, extended.status_code)
+active_issues = requests.get(
+    f"{BASE_URL}/distributions/active/", headers=auth).json()
+expect("a prolonged issue is still listed as active",
+       any(row["id"] == distribution_id for row in active_issues), active_issues)
+
 check(
     "storekeeper cannot issue an unavailable item twice",
     requests.post(f"{BASE_URL}/distributions/", headers=sk_auth, json={

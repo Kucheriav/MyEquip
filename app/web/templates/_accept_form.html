@@ -1,0 +1,18 @@
+{% if row.status in ('issued', 'extended') %}
+<details class="accept">
+  <summary>Принять</summary>
+  <form method="post" action="/app/distributions/{{ row.id }}/accept">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if view == 'active' %}
+    <input type="hidden" name="view" value="active">
+    {% endif %}
+    <select name="storage_id">
+      {% for storage in row.accept_storages %}
+      <option value="{{ storage.id }}" {{ 'selected' if storage.id == row.item_storage_id }}>{{ storage.name }}</option>
+      {% endfor %}
+    </select>
+    <input type="date" name="accepting_date" value="{{ today }}">
+    <button type="submit">Принять</button>
+  </form>
+</details>
+{% else %}—{% endif %}

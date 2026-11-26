@@ -13,6 +13,8 @@ forms cannot override the "executor is the logged-in user" rule.
 import sys
 import os
 import base64
+import csv
+import io
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -100,6 +102,13 @@ def main():
           root.status_code == 303
           and root.headers.get("location", "").endswith("/app/items"),
           f"{root.status_code} {root.headers.get('location')}")
+
+    anon_export = anonymous.get(
+        f"{BASE_URL}/app/items/export", allow_redirects=False)
+    check("anonymous export redirects to /login",
+          anon_export.status_code == 303
+          and "/login" in anon_export.headers.get("location", ""),
+          f"{anon_export.status_code} {anon_export.headers.get('location')}")
 
     api_banner = anonymous.get(f"{BASE_URL}/api")
     check("the API banner is served from /api",
@@ -579,6 +588,101 @@ def main():
               f"{BASE_URL}/app/items/{new_item_id}/photos/{photo_id}/file"
           ).status_code == 404)
 
+    # ---------- 9c. Overdue highlighting and exports ----------
+    overdue_issue = browser.post(
+        f"{BASE_URL}/app/distributions", allow_redirects=False, data={
+            "item_id": item_id,
+            "getter_id": tourist_id,
+            "expiration_date": (date.today() - timedelta(days=3)).isoformat(),
+            "comment": "просроченная выдача",
+            "csrf_token": csrf,
+        })
+    check("an issue with a past return date is created",
+          overdue_issue.status_code == 303
+          and "ok=issued" in overdue_issue.headers.get("location", ""),
+          f"{overdue_issue.status_code} {overdue_issue.headers.get('location')}")
+    active_issue = max(
+        api.get(f"{BASE_URL}/api/distributions/", headers=auth).json(),
+        key=lambda row: row["id"])
+    check("the API lists the current issue as active",
+          active_issue["item_id"] == item_id
+          and active_issue["expiration_date"] == (
+              date.today() - timedelta(days=3)).isoformat(),
+          active_issue)
+
+    active_page = browser.get(
+        f"{BASE_URL}/app/distributions", params={"view": "active"})
+    expect("active issues page renders", active_page, 200)
+    check("active issues page shows the issue and the overdue badge",
+          "Веб-рюкзак" in active_page.text
+          and "Просрочено · 3 дн." in active_page.text,
+          active_page.text[:400])
+    check("active issues page offers both exports",
+          "/app/distributions/active/export?format=csv" in active_page.text
+          and "/app/distributions/active/export?format=json" in active_page.text)
+
+    overdue_items = browser.get(f"{BASE_URL}/app/items", params={"q": "Веб-рюкзак"})
+    check("the equipment list marks the overdue issue",
+          "Просрочено · 3 дн." in overdue_items.text, overdue_items.text[:400])
+    check("the overdue row is highlighted", 'class="overdue"' in overdue_items.text)
+    overdue_card = browser.get(f"{BASE_URL}/app/items/{item_id}")
+    check("the item card marks the overdue issue",
+          "Просрочено · 3 дн." in overdue_card.text, overdue_card.text[:400])
+
+    items_csv = browser.get(f"{BASE_URL}/app/items/export", params={"format": "csv"})
+    check("items CSV export is served",
+          items_csv.status_code == 200
+          and items_csv.headers.get("content-type", "").startswith("text/csv")
+          and items_csv.content.startswith(b"\xef\xbb\xbf"),
+          f"{items_csv.status_code} {items_csv.headers.get('content-type')}")
+    items_csv_text = items_csv.content.decode("utf-8-sig")
+    check("items CSV has a semicolon header and the item",
+          items_csv_text.splitlines()[0].count(";") >= 8
+          and "Наименование" in items_csv_text
+          and "Веб-рюкзак" in items_csv_text,
+          items_csv_text[:300])
+    csv_rows = list(csv.reader(io.StringIO(items_csv_text), delimiter=";"))
+    overdue_row = next(
+        (row for row in csv_rows if len(row) > 1 and row[1] == "Веб-рюкзак"), [])
+    check("items CSV includes the overdue days",
+          "Просрочено, дн." in items_csv_text
+          and bool(overdue_row) and overdue_row[-1] == "3",
+          overdue_row or items_csv_text[:300])
+
+    items_json = browser.get(f"{BASE_URL}/app/items/export", params={"format": "json"})
+    check("items JSON export is served",
+          items_json.status_code == 200
+          and items_json.headers.get("content-type", "").startswith("application/json"),
+          f"{items_json.status_code} {items_json.headers.get('content-type')}")
+    items_data = items_json.json()
+    check("items JSON contains the overdue item",
+          any(row["id"] == item_id and row["overdue_days"] == 3
+              and row["issued_to"] for row in items_data["items"]),
+          items_data)
+
+    missing_csv = browser.get(
+        f"{BASE_URL}/app/items/export", params={"format": "csv", "q": "нет-такого"})
+    check("items export respects the search filter",
+          len(missing_csv.content.decode("utf-8-sig").strip().splitlines()) == 1,
+          missing_csv.content[:200])
+
+    active_csv = browser.get(
+        f"{BASE_URL}/app/distributions/active/export", params={"format": "csv"})
+    check("active issues CSV export is served with the issue",
+          active_csv.status_code == 200
+          and active_csv.content.startswith(b"\xef\xbb\xbf")
+          and "Веб-рюкзак" in active_csv.content.decode("utf-8-sig"),
+          f"{active_csv.status_code} {active_csv.text[:200]}")
+
+    active_json = browser.get(
+        f"{BASE_URL}/app/distributions/active/export", params={"format": "json"})
+    active_data = active_json.json()
+    check("active issues JSON contains the overdue issue",
+          active_json.status_code == 200
+          and any(row["id"] == active_issue["id"] and row["overdue_days"] == 3
+                  and row["getter_phone"] for row in active_data["distributions"]),
+          active_data)
+
     # ---------- 10. Search and pagination ----------
     search_hit = browser.get(f"{BASE_URL}/app/items", params={"q": f"SN-{STAMP}"})
     check("item search finds the item by serial number",
@@ -683,6 +787,10 @@ def main():
     sk_after_removal = sk_browser.get(f"{BASE_URL}/app/items")
     check("a person without a staff role sees the tourist stub",
           "Доступ пока только для сотрудников клуба" in sk_after_removal.text)
+    sk_export = sk_browser.get(
+        f"{BASE_URL}/app/items/export", params={"format": "csv"})
+    check("a person without a staff role cannot export the list",
+          sk_export.status_code == 403, sk_export.status_code)
 
     logout = browser.post(f"{BASE_URL}/logout", allow_redirects=False)
     check("logout clears the session",

@@ -27,6 +27,38 @@ ROLE_LABELS = {
 
 STAFF_ROLES = ("leader", "storekeeper")
 
+OVERDUE_LABEL = "Просрочено"
+
+# Column headers for the downloadable lists. Both formats (CSV for Excel
+# and JSON) share them so the web UI and any future consumer stay in sync.
+EXPORT_ITEM_HEADERS = (
+    "ID",
+    "Наименование",
+    "Клуб",
+    "Категория",
+    "Склад",
+    "Статус",
+    "Серийный номер",
+    "Свойства",
+    "Кому выдано",
+    "Срок возврата",
+    "Просрочено, дн.",
+)
+EXPORT_ACTIVE_HEADERS = (
+    "ID выдачи",
+    "ID вещи",
+    "Наименование",
+    "Клуб",
+    "Склад",
+    "Кому выдано",
+    "Телефон",
+    "Кто выдал",
+    "Дата выдачи",
+    "Срок возврата",
+    "Просрочено, дн.",
+    "Комментарий",
+)
+
 # Statuses a user can pick in a form, in display order
 ITEM_STATUSES = ("available", "issued", "maintenance", "lost")
 USER_STATUSES = (

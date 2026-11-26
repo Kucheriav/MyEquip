@@ -3,6 +3,11 @@
 {% block content %}
 <h1>Выдачи</h1>
 
+<div class="tabs">
+  <a class="tab {{ 'active' if view != 'active' }}" href="/app/distributions">История</a>
+  <a class="tab {{ 'active' if view == 'active' }}" href="/app/distributions?view=active">Выдано сейчас</a>
+</div>
+
 <div class="card">
   <h2>Выдать снаряжение</h2>
   <p class="hint">Выдающий — вы: {{ user.surname }} {{ user.name }}. Получателя выбирайте из членов клуба вещи.</p>
@@ -46,6 +51,74 @@
   {% endif %}
 </div>
 
+{% if view == 'active' %}
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2 style="margin:0">Выдано сейчас: {{ active_count }}</h2>
+      <p class="hint" style="margin:6px 0 0">
+        {% if overdue_count %}
+        <span class="badge overdue">{{ overdue_label }}: {{ overdue_count }}</span>
+        {% else %}
+        Просроченных выдач нет.
+        {% endif %}
+      </p>
+    </div>
+    <div class="grid">
+      <a class="button secondary" href="{{ export_csv_url }}">Excel (CSV)</a>
+      <a class="button secondary" href="{{ export_json_url }}">JSON</a>
+    </div>
+  </div>
+
+  {% if rows %}
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th class="col-name">Предмет</th>
+          <th>Клуб</th>
+          <th>Кому</th>
+          <th>Выдал</th>
+          <th>Выдано</th>
+          <th>Вернуть до</th>
+          <th>Статус</th>
+          <th>Действия</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr class="{{ 'overdue' if row.overdue_days }}">
+          <td>{{ row.id }}</td>
+          <td class="col-name">
+            {{ row.item_name }}
+            <div class="hint">{{ row.storage_name }}</div>
+          </td>
+          <td>{{ row.item_club_name or '—' }}</td>
+          <td>
+            {{ row.getter_name or '—' }}
+            {% if row.getter_phone %}<div class="hint">{{ row.getter_phone }}</div>{% endif %}
+          </td>
+          <td>{{ row.giver_name or '—' }}</td>
+          <td>{{ ru_date(row.date) }}</td>
+          <td>
+            {{ ru_date(row.expiration_date) }}
+            {% if row.overdue_days %}
+            <div><span class="badge overdue">{{ overdue_label }} · {{ row.overdue_days }} дн.</span></div>
+            {% endif %}
+          </td>
+          <td><span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span></td>
+          <td>{% include "_accept_form.html" %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">Сейчас ничего не выдано.</p>
+  {% endif %}
+</div>
+{% else %}
 <div class="card">
   <h2>История выдачи</h2>
   {% if rows %}
@@ -66,39 +139,30 @@
       </thead>
       <tbody>
         {% for row in rows %}
-        <tr>
+        <tr class="{{ 'overdue' if row.overdue_days }}">
           <td>{{ row.id }}</td>
           <td class="col-name">
             {{ row.item_name }}
             <div class="hint">{{ row.storage_name }}</div>
           </td>
-          <td><span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span></td>
+          <td>
+            <div class="badge-row">
+              <span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span>
+              {% if row.overdue_days %}
+              <span class="badge overdue">{{ overdue_label }} · {{ row.overdue_days }} дн.</span>
+              {% endif %}
+            </div>
+          </td>
           <td>{{ row.giver_name or '—' }}</td>
           <td>{{ row.getter_name or '—' }}</td>
-          <td>{{ row.date }}</td>
-          <td>{{ row.expiration_date or '—' }}</td>
+          <td>{{ ru_date(row.date) }}</td>
+          <td>{{ ru_date(row.expiration_date) }}</td>
           <td>
             {% if row.accepter_name %}
-              {{ row.accepter_name }}<div class="hint">{{ row.accepting_date }}</div>
+              {{ row.accepter_name }}<div class="hint">{{ ru_date(row.accepting_date) }}</div>
             {% else %}—{% endif %}
           </td>
-          <td>
-            {% if row.status in ('issued', 'extended') %}
-            <details class="accept">
-              <summary>Принять</summary>
-              <form method="post" action="/app/distributions/{{ row.id }}/accept">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <select name="storage_id">
-                  {% for storage in row.accept_storages %}
-                  <option value="{{ storage.id }}" {{ 'selected' if storage.id == row.item_storage_id }}>{{ storage.name }}</option>
-                  {% endfor %}
-                </select>
-                <input type="date" name="accepting_date" value="{{ today }}">
-                <button type="submit">Принять</button>
-              </form>
-            </details>
-            {% else %}—{% endif %}
-          </td>
+          <td>{% include "_accept_form.html" %}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -107,6 +171,7 @@
   {% else %}
   <p class="empty">Выдач пока не было.</p>
   {% endif %}
-  {% include "_pager.html" %}
+  {% if pager %}{% include "_pager.html" %}{% endif %}
 </div>
+{% endif %}
 {% endblock %}

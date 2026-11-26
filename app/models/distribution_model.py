@@ -26,3 +26,8 @@ class Distribution(Base):
     giver = relationship("User", foreign_keys=[giver_id], back_populates="distributions_given")
     getter = relationship("User", foreign_keys=[getter_id], back_populates="distributions_received")
     accepter = relationship("User", foreign_keys=[accepter_id], back_populates="distributions_accepted")
+
+
+# A distribution whose item has not come back yet. "extended" is an issue
+# that was prolonged, so it is still active (the item stays "issued").
+ACTIVE_DISTRIBUTION_STATUSES = ("issued", "extended")

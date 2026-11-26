@@ -1,11 +1,15 @@
 {% extends "base.html" %}
 {% block title %}{{ item.name }} — MyEquip{% endblock %}
 {% block content %}
+{% set active_overdue = overdue_days(active_distribution) %}
 <div class="item-head">
   <div>
     <h1>{{ item.name }}</h1>
     <div class="item-meta">
       <span class="badge {{ item.status }}">{{ translate_status(item.status) }}</span>
+      {% if active_overdue %}
+      <span class="badge overdue">{{ overdue_label }} · {{ active_overdue }} дн.</span>
+      {% endif %}
       {% if item.serial_number %}
       <span class="hint">Серийный номер: {{ item.serial_number }}</span>
       {% endif %}
@@ -55,7 +59,13 @@
         <dt>Кому</dt><dd>{{ user_names.get(active_distribution.getter_id, '—') }}</dd>
         <dt>Выдал</dt><dd>{{ user_names.get(active_distribution.giver_id, '—') }}</dd>
         <dt>Дата выдачи</dt><dd>{{ ru_date(active_distribution.date) }}</dd>
-        <dt>Вернуть до</dt><dd>{{ ru_date(active_distribution.expiration_date) }}</dd>
+        <dt>Вернуть до</dt>
+        <dd>
+          {{ ru_date(active_distribution.expiration_date) }}
+          {% if active_overdue %}
+          <span class="badge overdue">{{ overdue_label }} · {{ active_overdue }} дн.</span>
+          {% endif %}
+        </dd>
         {% if active_distribution.comment %}
         <dt>Комментарий</dt><dd>{{ active_distribution.comment }}</dd>
         {% endif %}
@@ -86,7 +96,15 @@
               <td>{{ user_names.get(row.giver_id, '—') }}</td>
               <td>{{ user_names.get(row.accepter_id, '—') if row.accepter_id else '—' }}</td>
               <td>{{ ru_date(row.accepting_date) }}</td>
-              <td><span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span></td>
+              <td>
+                <div class="badge-row">
+                  <span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span>
+                  {% set row_overdue = overdue_days(row) %}
+                  {% if row_overdue %}
+                  <span class="badge overdue">{{ overdue_label }} · {{ row_overdue }} дн.</span>
+                  {% endif %}
+                </div>
+              </td>
             </tr>
             {% endfor %}
           </tbody>

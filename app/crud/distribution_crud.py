@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from app.models import Distribution
+from app.models import ACTIVE_DISTRIBUTION_STATUSES, Distribution
 from app.schemas.distribution_schema import DistributionCreate, DistributionUpdate
 from app.crud.base_crud import BaseCRUD
 from typing import List
@@ -21,12 +21,12 @@ class DistributionCRUD(BaseCRUD[Distribution, DistributionCreate, DistributionUp
 
     def get_active_distributions(self, db: Session) -> List[Distribution]:
         return db.query(Distribution).filter(
-            Distribution.status == 'issued'
+            Distribution.status.in_(ACTIVE_DISTRIBUTION_STATUSES)
         ).all()
 
     def get_overdue_distributions(self, db: Session, today: date) -> List[Distribution]:
         return db.query(Distribution).filter(
-            Distribution.status == 'issued',
+            Distribution.status.in_(ACTIVE_DISTRIBUTION_STATUSES),
             Distribution.expiration_date < today
         ).all()
 

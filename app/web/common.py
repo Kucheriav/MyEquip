@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import labels
 from app.logging_config import client_ip, security_logger
+from app.models.distribution_model import ACTIVE_DISTRIBUTION_STATUSES
 from app.web import auth, bff
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -19,6 +20,7 @@ templates.env.globals.update(
     translate_status=labels.translate_status,
     translate_role=labels.translate_role,
     staff_roles=labels.STAFF_ROLES,
+    overdue_label=labels.OVERDUE_LABEL,
 )
 
 
@@ -188,6 +190,44 @@ def parse_date(value: Optional[str], fallback: date) -> str:
         return fallback.isoformat()
 
 
+# ---------- overdue issues ----------
+def overdue_days(record: Optional[dict], today: Optional[date] = None) -> int:
+    """How many days an active issue is past its return date.
+
+    The value is derived on every render: overdue is a function of today's
+    date, so storing it would go stale without a nightly job. A record
+    without an expiration date is never overdue.
+    """
+    if not record or record.get("status") not in ACTIVE_DISTRIBUTION_STATUSES:
+        return 0
+    value = record.get("expiration_date")
+    if not value:
+        return 0
+    try:
+        due = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return 0
+    return max(0, ((today or date.today()) - due).days)
+
+
+def active_by_item(records: list) -> dict:
+    """Latest active issue per item id (an item has at most one)."""
+    result: dict[int, dict] = {}
+    for record in records or []:
+        if record.get("status") not in ACTIVE_DISTRIBUTION_STATUSES:
+            continue
+        item_id = record.get("item_id")
+        if item_id is None:
+            continue
+        current = result.get(item_id)
+        if current is None or record.get("id", 0) > current.get("id", 0):
+            result[item_id] = record
+    return result
+
+
+templates.env.globals.update(overdue_days=overdue_days)
+
+
 # ---------- list pagination ----------
 PAGE_SIZE = 25
 
@@ -235,6 +275,28 @@ async def load_references(token: Optional[str]):
     _, storages = await bff.get("/api/storages/", token)
     _, categories = await bff.get("/api/categories/", token)
     return clubs or [], storages or [], categories or []
+
+
+async def all_pages(path: str, token: Optional[str], page_size: int = 500,
+                    **params) -> list:
+    """Read every row of a paginated API list.
+
+    Exports must not silently stop at the default page size, so they walk
+    the pages until a short page arrives. This is an in-process ASGI call,
+    so the extra round trips are cheap.
+    """
+    rows: list = []
+    skip = 0
+    while True:
+        _, chunk = await bff.get(
+            path, token, skip=skip, limit=page_size, **params)
+        if not isinstance(chunk, list) or not chunk:
+            break
+        rows.extend(chunk)
+        if len(chunk) < page_size:
+            break
+        skip += page_size
+    return rows
 
 
 def names_by_id(rows: list, field: str = "name") -> dict:
