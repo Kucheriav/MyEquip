@@ -456,11 +456,80 @@ def main():
 
     catalog_view = browser.get(
         f"{BASE_URL}/app/categories", params={"category_id": new_category_id})
-    check("the property panel lists existing properties",
-          "Существующие свойства" in catalog_view.text
+    check("the common property list shows the attached property",
+          "Свойства категории" in catalog_view.text
           and "Состояние" in catalog_view.text
-          and "Уже добавлено" in catalog_view.text,
+          and "В категории" in catalog_view.text,
           catalog_view.text[:600])
+
+    # Edit a property: its name and variants are safe to change, the type
+    # is locked because item values are already stored.
+    editable_title = f"Правка-{STAMP}"
+    created_editable = browser.post(
+        f"{BASE_URL}/app/categories/{new_category_id}/parameters",
+        allow_redirects=False,
+        data={"name": editable_title, "param_type": "str",
+              "variants": "один", "csrf_token": csrf})
+    check("a property for editing is created",
+          created_editable.status_code == 303,
+          f"{created_editable.status_code} {created_editable.headers.get('location')}")
+    parameters_api = api.get(
+        f"{BASE_URL}/api/categories/{new_category_id}/parameters", headers=auth).json()
+    editable_param = next(
+        (p for p in parameters_api if p["name"] == editable_title), None)
+    check("the property for editing exists", editable_param is not None, parameters_api)
+
+    edit_view = browser.get(
+        f"{BASE_URL}/app/categories/{new_category_id}/parameters/"
+        f"{editable_param['id']}/edit")
+    expect("property edit form renders", edit_view, 200)
+    check("the edit form locks the property type",
+          "Тип изменить нельзя" in edit_view.text, edit_view.text[:400])
+
+    renamed_title = f"Правка2-{STAMP}"
+    edited = browser.post(
+        f"{BASE_URL}/app/categories/{new_category_id}/parameters/"
+        f"{editable_param['id']}/edit",
+        allow_redirects=False,
+        data={"name": renamed_title, "variants": "один, два",
+              "csrf_token": csrf})
+    check("the property is edited through the web form",
+          edited.status_code == 303
+          and "ok=parameter_updated" in edited.headers.get("location", ""),
+          f"{edited.status_code} {edited.headers.get('location')}")
+    parameters_api = api.get(
+        f"{BASE_URL}/api/categories/{new_category_id}/parameters", headers=auth).json()
+    edited_param = next(
+        (p for p in parameters_api if p["id"] == editable_param["id"]), None)
+    check("the renamed property is visible through the API",
+          edited_param is not None and edited_param["name"] == renamed_title,
+          parameters_api)
+    edited_values = api.get(
+        f"{BASE_URL}/api/values/parameter/{editable_param['id']}",
+        headers=auth).json()
+    check("the edited property variants are stored",
+          {v["value"] for v in edited_values} == {"один", "два"}, edited_values)
+
+    duplicate_edit = browser.post(
+        f"{BASE_URL}/app/categories/{new_category_id}/parameters/"
+        f"{editable_param['id']}/edit",
+        allow_redirects=False,
+        data={"name": "Состояние", "variants": "один, два",
+              "csrf_token": csrf})
+    check("renaming a property to an existing name is rejected",
+          duplicate_edit.status_code == 303
+          and "error=" in duplicate_edit.headers.get("location", ""),
+          duplicate_edit.headers.get("location"))
+
+    detached_editable = browser.post(
+        f"{BASE_URL}/app/categories/{new_category_id}/parameters/"
+        f"{editable_param['id']}/detach",
+        allow_redirects=False, data={"csrf_token": csrf})
+    check("the edited property is detached again",
+          detached_editable.status_code == 303
+          and "ok=parameter_detached" in detached_editable.headers.get("location", ""),
+          f"{detached_editable.status_code} "
+          f"{detached_editable.headers.get('location')}")
 
     extra = browser.post(
         f"{BASE_URL}/app/categories/{new_category_id}/parameters",
@@ -487,10 +556,18 @@ def main():
     # global catalog: an existing property can be attached by id alone.
     child_view = browser.get(
         f"{BASE_URL}/app/categories", params={"category_id": child_category_id})
-    check("the child category sees the inherited property in the catalog",
-          "Существующие свойства" in child_view.text
+    check("the child category sees inherited and free properties in one list",
+          "Свойства категории" in child_view.text
           and "Унаследовано" in child_view.text
-          and "Лишнее" in child_view.text,
+          and "Не привязано" in child_view.text
+          and "Лишнее" in child_view.text
+          and "Привязать" in child_view.text,
+          child_view.text[:800])
+    check("an inherited property has no edit or detach action",
+          f"/app/categories/{child_category_id}/parameters/"
+          f"{state_param['id']}/edit" not in child_view.text
+          and f"/app/categories/{child_category_id}/parameters/"
+              f"{state_param['id']}/detach" not in child_view.text,
           child_view.text[:800])
 
     attached_by_id = browser.post(

@@ -70,6 +70,7 @@ FLASH_MESSAGES = {
     "category_updated": "Категория сохранена",
     "parameter_attached": "Свойство добавлено к категории",
     "parameter_detached": "Свойство отвязано от категории",
+    "parameter_updated": "Свойство сохранено",
     "item_created": "Снаряжение добавлено",
     "item_updated": "Снаряжение сохранено",
     "item_deleted": "Снаряжение удалено",

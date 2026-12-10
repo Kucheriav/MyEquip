@@ -74,29 +74,55 @@
 {% if selected_category_id %}
 <div class="card">
   <h2>Свойства категории «{{ selected_title }}»</h2>
-  {% if parameters %}
+  <p class="hint">
+    Это общий список свойств: сверху свойства этой категории, затем
+    унаследованные от родителя, затем остальные свойства проекта.
+    «Отвязать» убирает свойство только из этой категории — само свойство
+    остаётся в общем списке и у других категорий.
+  </p>
+  {% if catalog %}
   <div class="scroll">
     <table>
       <thead>
-        <tr><th>Свойство</th><th>Тип</th><th>Источник</th><th>Варианты</th><th></th></tr>
+        <tr><th>Свойство</th><th>Тип</th><th>Варианты</th><th>Статус</th><th></th></tr>
       </thead>
       <tbody>
-        {% for parameter in parameters %}
+        {% for entry in catalog %}
         <tr>
-          <td>{{ parameter.name }}</td>
-          <td>{{ parameter.type_label }}</td>
-          <td>{{ 'от родителя' if parameter.inherited else 'своё' }}</td>
-          <td class="hint">
-            {{ parameter.variants|map(attribute='value')|join(', ') or '—' }}
+          <td>{{ entry.name }}</td>
+          <td>{{ entry.type_label }}</td>
+          <td class="hint">{{ entry.variants|join(', ') or '—' }}</td>
+          <td>
+            {% if entry.status == 'inherited' %}
+              <span class="badge">Унаследовано</span>
+            {% elif entry.status == 'attached' %}
+              <span class="badge available">В категории</span>
+            {% else %}
+              <span class="hint">Не привязано</span>
+            {% endif %}
           </td>
           <td>
-            {% if not parameter.inherited and selected_club_id in led_ids %}
-            <form method="post"
-                  action="/app/categories/{{ selected_category_id }}/parameters/{{ parameter.id }}/detach"
-                  onsubmit="return confirm('Отвязать свойство от категории?')">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <button class="danger" type="submit">Отвязать</button>
-            </form>
+            {% if selected_club_id in led_ids %}
+              {% if entry.status == 'inherited' %}
+                <span class="hint">От родителя</span>
+              {% elif entry.status == 'attached' %}
+                <div class="badge-row">
+                  <a class="button secondary"
+                     href="/app/categories/{{ selected_category_id }}/parameters/{{ entry.id }}/edit">Изменить</a>
+                  <form method="post"
+                        action="/app/categories/{{ selected_category_id }}/parameters/{{ entry.id }}/detach"
+                        onsubmit="return confirm('Убрать свойство из этой категории? Само свойство останется в общем списке.')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="danger" type="submit">Отвязать</button>
+                  </form>
+                </div>
+              {% else %}
+                <form method="post" action="/app/categories/{{ selected_category_id }}/parameters">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="parameter_id" value="{{ entry.id }}">
+                  <button class="secondary" type="submit">Привязать</button>
+                </form>
+              {% endif %}
             {% else %}—{% endif %}
           </td>
         </tr>
@@ -105,7 +131,7 @@
     </table>
   </div>
   {% else %}
-  <p class="empty">У категории пока нет свойств.</p>
+  <p class="empty">Свойств пока нет — добавьте первое свойство в форме ниже.</p>
   {% endif %}
 </div>
 
@@ -152,39 +178,6 @@
 
     <button type="submit">Добавить свойство</button>
   </form>
-
-  {% if catalog %}
-  <h3 style="margin:20px 0 8px">Существующие свойства</h3>
-  <div class="scroll">
-    <table>
-      <thead>
-        <tr><th>Свойство</th><th>Тип</th><th>Варианты</th><th></th></tr>
-      </thead>
-      <tbody>
-        {% for entry in catalog %}
-        <tr>
-          <td>{{ entry.name }}</td>
-          <td>{{ entry.type_label }}</td>
-          <td class="hint">{{ entry.variants|join(', ') or '—' }}</td>
-          <td>
-            {% if entry.inherited %}
-              <span class="hint">Унаследовано</span>
-            {% elif entry.attached %}
-              <span class="hint">Уже добавлено</span>
-            {% else %}
-              <form method="post" action="/app/categories/{{ selected_category_id }}/parameters">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="parameter_id" value="{{ entry.id }}">
-                <button class="secondary" type="submit">Привязать</button>
-              </form>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
 </div>
 {% endif %}
 {% endif %}

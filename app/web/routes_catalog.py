@@ -159,10 +159,19 @@ async def categories_page(
 
     effective = {parameter["id"]: parameter for parameter in parameters}
     catalog = _parameter_catalog(all_parameters, all_values)
+    status_order = {"attached": 0, "inherited": 1, "free": 2}
     for entry in catalog:
         current = effective.get(entry["id"])
-        entry["attached"] = current is not None
-        entry["inherited"] = bool(current and current.get("inherited"))
+        if current is None:
+            entry["status"] = "free"
+        elif current.get("inherited"):
+            entry["status"] = "inherited"
+        else:
+            entry["status"] = "attached"
+    # The category's own properties come first, then inherited ones, then
+    # the rest of the global catalog: one list instead of two tables.
+    catalog.sort(key=lambda entry: (status_order[entry["status"]],
+                                    entry["name"].lower()))
 
     rows = [
         {
@@ -282,6 +291,145 @@ async def attach_parameter(
                         error=bff.error_detail(data))
     return redirect("/app/categories", category_id=category_id,
                     ok="parameter_attached")
+
+
+async def _led_category(token: str, user: dict, category_id: int) -> Optional[dict]:
+    """The category when the user leads its club (edit rights), else None."""
+    _, categories = await bff.get("/api/categories/", token)
+    category = next(
+        (entry for entry in categories or [] if entry.get("id") == category_id),
+        None)
+    if category is None or category["club_id"] not in set(led_clubs(user)):
+        return None
+    return category
+
+
+@router.get("/app/categories/{category_id}/parameters/{parameter_id}/edit")
+async def edit_parameter_page(
+    request: Request,
+    category_id: int,
+    parameter_id: int,
+    user: dict = Depends(auth.require_user),
+):
+    if not is_staff(user):
+        return render(request, "tourist.html", user=user)
+
+    token = auth.session_token(request)
+    category = await _led_category(token, user, category_id)
+    if category is None:
+        return redirect("/app/categories", category_id=category_id,
+                        error="Недостаточно прав")
+
+    code, parameter = await bff.get(f"/api/parameters/{parameter_id}", token)
+    if code != 200 or not isinstance(parameter, dict):
+        return redirect("/app/categories", category_id=category_id,
+                        error=bff.error_detail(parameter, "Свойство не найдено"))
+
+    _, values = await bff.get(f"/api/values/parameter/{parameter_id}", token)
+    return render(
+        request, "parameter_edit.html", user=user, active="categories",
+        category_id=category_id, category_title=category.get("title", ""),
+        parameter=parameter,
+        variants=", ".join(value["value"] for value in values or []),
+        type_label=PARAM_TYPE_LABELS.get(
+            parameter.get("param_type"), parameter.get("param_type", "")),
+    )
+
+
+@router.post("/app/categories/{category_id}/parameters/{parameter_id}/edit")
+async def update_parameter(
+    request: Request,
+    category_id: int,
+    parameter_id: int,
+    name: str = Form(""),
+    variants: str = Form(""),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_staff(user):
+        return redirect("/app/categories", category_id=category_id,
+                        error="Недостаточно прав")
+
+    token = auth.session_token(request)
+    if await _led_category(token, user, category_id) is None:
+        return redirect("/app/categories", category_id=category_id,
+                        error="Недостаточно прав")
+
+    clean_name = name.strip()
+    if not clean_name:
+        return redirect("/app/categories", category_id=category_id,
+                        error="Введите название свойства")
+
+    # Names are reused globally: renaming to a name that already exists
+    # would create two identical properties.
+    _, all_parameters = await bff.get("/api/parameters/", token, limit=1000)
+    duplicate = next(
+        (item for item in all_parameters or []
+         if item["id"] != parameter_id
+         and item["name"].strip().lower() == clean_name.lower()),
+        None,
+    )
+    if duplicate is not None:
+        return redirect(
+            "/app/categories", category_id=category_id,
+            error=f"Свойство «{duplicate['name']}» уже существует — привяжите его к категории")
+
+    # The type is deliberately not editable here: its values are already
+    # stored, and turning text into a number would break existing items.
+    status, data = await bff.put(
+        f"/api/parameters/{parameter_id}", token, {"name": clean_name})
+    if status != 200:
+        return redirect("/app/categories", category_id=category_id,
+                        error=bff.error_detail(data))
+
+    # Variants are global too: add new ones, drop unused old ones. A value
+    # used by an item is kept so no item loses its value.
+    _, current_values = await bff.get(
+        f"/api/values/parameter/{parameter_id}", token)
+    _, usages = await bff.get(
+        f"/api/item-parameters/parameter/{parameter_id}", token, limit=1000)
+    used_ids = {entry.get("value_id") for entry in usages or []
+                if entry.get("value_id") is not None}
+
+    desired: list[str] = []
+    for variant in variants.split(","):
+        text = variant.strip()
+        if text and text.lower() not in {item.lower() for item in desired}:
+            desired.append(text)
+    desired_lower = {item.lower() for item in desired}
+
+    skipped: list[str] = []
+    for value in current_values or []:
+        if value["value"].strip().lower() in desired_lower:
+            continue
+        if value["id"] in used_ids:
+            skipped.append(value["value"])
+            continue
+        delete_status, _ = await bff.delete(
+            f"/api/values/{value['id']}", token)
+        if delete_status not in (200, 204):
+            skipped.append(value["value"])
+
+    existing_lower = {value["value"].strip().lower()
+                      for value in current_values or []}
+    for text in desired:
+        if text.lower() in existing_lower:
+            continue
+        add_status, add_data = await bff.post(
+            "/api/values/", token,
+            {"value": text, "parameter_id": parameter_id})
+        if add_status != 201:
+            return redirect("/app/categories", category_id=category_id,
+                            error=bff.error_detail(add_data))
+
+    if skipped:
+        return redirect(
+            "/app/categories", category_id=category_id, ok="parameter_updated",
+            error="Значения используются вещами и оставлены: " + ", ".join(skipped))
+    return redirect("/app/categories", category_id=category_id,
+                    ok="parameter_updated")
 
 
 @router.post("/app/categories/{category_id}/parameters/{parameter_id}/detach")

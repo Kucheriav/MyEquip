@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Свойство «{{ parameter.name }}» — MyEquip{% endblock %}
+{% block content %}
+<h1>Свойство «{{ parameter.name }}»</h1>
+
+<div class="card">
+  <p class="hint">
+    Категория: «{{ category_title }}». Свойство общее для всех категорий:
+    новое название увидят везде.
+  </p>
+  <form method="post"
+        action="/app/categories/{{ category_id }}/parameters/{{ parameter.id }}/edit"
+        class="issue-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label class="field">
+      <span>Название</span>
+      <input type="text" name="name" value="{{ parameter.name }}" required>
+    </label>
+
+    <label class="field">
+      <span>Тип</span>
+      <input type="text" value="{{ type_label }}" disabled>
+      <span class="hint">
+        Тип изменить нельзя: у вещей уже сохранены значения этого свойства,
+        и смена типа сделала бы их некорректными.
+      </span>
+    </label>
+
+    <label class="field wide">
+      <span>Варианты через запятую (необязательно)</span>
+      <input type="text" name="variants" value="{{ variants }}"
+             placeholder="2, 3, 4">
+      <span class="hint">
+        Новые варианты добавятся, убранные удалятся. Вариант, который уже
+        выбран у вещи, останется, чтобы не потерять данные.
+      </span>
+    </label>
+
+    <div class="badge-row">
+      <button type="submit">Сохранить</button>
+      <a class="button secondary"
+         href="/app/categories?category_id={{ category_id }}">Отмена</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
