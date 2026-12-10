@@ -78,15 +78,19 @@ async def create_storage(
 
 
 # ---------- categories ----------
-async def _category_parameters(token: str, category_id: int) -> list:
+def _group_values(values: list) -> dict[int, list[dict]]:
+    grouped: dict[int, list[dict]] = {}
+    for value in values or []:
+        grouped.setdefault(value["parameter_id"], []).append(value)
+    return grouped
+
+
+async def _category_parameters(token: str, category_id: int,
+                               values: list) -> list:
     """Effective parameters with their predefined values grouped in."""
     _, parameters = await bff.get(
         f"/api/categories/{category_id}/parameters", token)
-    _, values = await bff.get("/api/values/", token)
-
-    values_by_parameter: dict[int, list] = {}
-    for value in values or []:
-        values_by_parameter.setdefault(value["parameter_id"], []).append(value)
+    values_by_parameter = _group_values(values)
 
     result = []
     for parameter in parameters or []:
@@ -97,6 +101,30 @@ async def _category_parameters(token: str, category_id: int) -> list:
                                                 parameter.get("param_type", "")),
         })
     return result
+
+
+def _parameter_catalog(parameters: list, values: list) -> list:
+    """Every reusable property, with a readable type and its variants.
+
+    Properties are global: a name entered in one category may already
+    exist in another one. The page lists this catalog so a leader can
+    see and attach an existing property instead of typing its name
+    blindly and wondering where it came from.
+    """
+    values_by_parameter = _group_values(values)
+    return [
+        {
+            "id": parameter["id"],
+            "name": parameter.get("name", ""),
+            "type_label": PARAM_TYPE_LABELS.get(
+                parameter.get("param_type"), parameter.get("param_type", "")),
+            "variants": [
+                value["value"]
+                for value in values_by_parameter.get(parameter["id"], [])
+            ],
+        }
+        for parameter in parameters or []
+    ]
 
 
 @router.get("/app/categories")
@@ -111,9 +139,13 @@ async def categories_page(
     token = auth.session_token(request)
     _, clubs = await bff.get("/api/clubs/", token)
     code, categories = await bff.get("/api/categories/", token)
+    _, all_parameters = await bff.get("/api/parameters/", token, limit=1000)
+    _, all_values = await bff.get("/api/values/", token, limit=1000)
 
     clubs = clubs if isinstance(clubs, list) else []
     categories = categories if isinstance(categories, list) else []
+    all_parameters = all_parameters if isinstance(all_parameters, list) else []
+    all_values = all_values if isinstance(all_values, list) else []
     club_names = {club["id"]: club["name"] for club in clubs}
     titles = {category["id"]: category.get("title", "") for category in categories}
 
@@ -122,7 +154,15 @@ async def categories_page(
         selected = categories[0]["id"] if categories else None
     selected_category = next(
         (category for category in categories if category["id"] == selected), None)
-    parameters = await _category_parameters(token, selected) if selected else []
+    parameters = (await _category_parameters(token, selected, all_values)
+                  if selected else [])
+
+    effective = {parameter["id"]: parameter for parameter in parameters}
+    catalog = _parameter_catalog(all_parameters, all_values)
+    for entry in catalog:
+        current = effective.get(entry["id"])
+        entry["attached"] = current is not None
+        entry["inherited"] = bool(current and current.get("inherited"))
 
     rows = [
         {
@@ -140,7 +180,7 @@ async def categories_page(
         selected_category_id=selected, selected_title=titles.get(selected, ""),
         selected_club_id=(
             selected_category["club_id"] if selected_category else None),
-        parameters=parameters, param_types=PARAM_TYPES,
+        parameters=parameters, catalog=catalog, param_types=PARAM_TYPES,
         api_error=bff.error_detail(categories) if code >= 400 else None,
     )
 
@@ -179,9 +219,10 @@ async def create_category(
 async def attach_parameter(
     request: Request,
     category_id: int,
-    name: str = Form(...),
+    name: str = Form(""),
     param_type: str = Form("str"),
     variants: str = Form(""),
+    parameter_id: str = Form(""),
     csrf_token: str = Form(""),
     user: dict = Depends(auth.require_user),
 ):
@@ -192,6 +233,20 @@ async def attach_parameter(
                         error="Недостаточно прав")
 
     token = auth.session_token(request)
+
+    # The catalog on the page attaches an existing property by its id:
+    # no name guessing and no duplicate names.
+    chosen = form_int(parameter_id)
+    if chosen is not None:
+        status, data = await bff.post(
+            f"/api/categories/{category_id}/parameters", token,
+            {"parameter_id": chosen})
+        if status not in (200, 201):
+            return redirect("/app/categories", category_id=category_id,
+                            error=bff.error_detail(data))
+        return redirect("/app/categories", category_id=category_id,
+                        ok="parameter_attached")
+
     if not name.strip():
         return redirect("/app/categories", category_id=category_id,
                         error="Введите название свойства")
@@ -201,7 +256,7 @@ async def attach_parameter(
 
     # Reuse a parameter with the same name; create it (with its variants)
     # only when it does not exist yet - same rule as the desktop client.
-    _, parameters = await bff.get("/api/parameters/", token)
+    _, parameters = await bff.get("/api/parameters/", token, limit=1000)
     existing = next(
         (p for p in parameters or [] if p["name"].lower() == name.strip().lower()),
         None,

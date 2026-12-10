@@ -413,6 +413,10 @@ def main():
           "Добавить свойство к категории" in category_view.text
           and f"/app/categories/{new_category_id}/parameters" in category_view.text,
           category_view.text[:400])
+    check("the property panel explains the built-in item fields",
+          "серийный номер" in category_view.text
+          and 'list="parameter-names"' in category_view.text,
+          category_view.text[:400])
 
     child_title = f"Веб-подкатегория-{STAMP}"
     created_child = browser.post(f"{BASE_URL}/app/categories", allow_redirects=False,
@@ -450,6 +454,14 @@ def main():
     check("the property variants are stored",
           {v["value"] for v in state_values} == {"новое", "б/у"}, state_values)
 
+    catalog_view = browser.get(
+        f"{BASE_URL}/app/categories", params={"category_id": new_category_id})
+    check("the property panel lists existing properties",
+          "Существующие свойства" in catalog_view.text
+          and "Состояние" in catalog_view.text
+          and "Уже добавлено" in catalog_view.text,
+          catalog_view.text[:600])
+
     extra = browser.post(
         f"{BASE_URL}/app/categories/{new_category_id}/parameters",
         allow_redirects=False,
@@ -470,6 +482,32 @@ def main():
         f"{BASE_URL}/api/categories/{new_category_id}/parameters", headers=auth).json()
     check("the detached property is gone",
           not any(p["name"] == "Лишнее" for p in parameters_api), parameters_api)
+
+    # The child category inherits the parent's properties and sees the
+    # global catalog: an existing property can be attached by id alone.
+    child_view = browser.get(
+        f"{BASE_URL}/app/categories", params={"category_id": child_category_id})
+    check("the child category sees the inherited property in the catalog",
+          "Существующие свойства" in child_view.text
+          and "Унаследовано" in child_view.text
+          and "Лишнее" in child_view.text,
+          child_view.text[:800])
+
+    attached_by_id = browser.post(
+        f"{BASE_URL}/app/categories/{child_category_id}/parameters",
+        allow_redirects=False,
+        data={"parameter_id": extra_param["id"], "csrf_token": csrf})
+    check("an existing property is attached by its id",
+          attached_by_id.status_code == 303
+          and "ok=parameter_attached" in attached_by_id.headers.get("location", ""),
+          f"{attached_by_id.status_code} {attached_by_id.headers.get('location')}")
+    child_parameters_api = api.get(
+        f"{BASE_URL}/api/categories/{child_category_id}/parameters",
+        headers=auth).json()
+    check("the property attached by id is visible through the API",
+          any(p["id"] == extra_param["id"] and not p["inherited"]
+              for p in child_parameters_api),
+          child_parameters_api)
 
     # ---------- 9. Item create and edit with properties ----------
     item_form = browser.get(f"{BASE_URL}/app/items/new",

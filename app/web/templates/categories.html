@@ -113,15 +113,27 @@
 <div class="card">
   <h2>Добавить свойство к категории</h2>
   <p class="hint">
-    Если свойство с таким названием уже существует, оно будет привязано
-    к категории. Варианты создаются только для нового свойства.
+    Свойства общие для всех категорий: если свойство с таким названием уже
+    существует, оно будет привязано к категории. Варианты создаются только
+    для нового свойства.
+  </p>
+  <p class="hint">
+    Встроенные поля вещи — <b>наименование</b>, <b>серийный номер</b>,
+    статус, клуб, категория и склад — уже есть у каждой вещи. Добавлять
+    их как свойства не нужно.
   </p>
   <form method="post" action="/app/categories/{{ selected_category_id }}/parameters" class="issue-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <label class="field">
       <span>Свойство</span>
-      <input type="text" name="name" placeholder="Например: Температура комфорта" required>
+      <input type="text" name="name" list="parameter-names"
+             placeholder="Например: Температура комфорта" required>
+      <datalist id="parameter-names">
+        {% for entry in catalog %}
+        <option value="{{ entry.name }}"></option>
+        {% endfor %}
+      </datalist>
     </label>
 
     <label class="field">
@@ -140,6 +152,39 @@
 
     <button type="submit">Добавить свойство</button>
   </form>
+
+  {% if catalog %}
+  <h3 style="margin:20px 0 8px">Существующие свойства</h3>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Свойство</th><th>Тип</th><th>Варианты</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for entry in catalog %}
+        <tr>
+          <td>{{ entry.name }}</td>
+          <td>{{ entry.type_label }}</td>
+          <td class="hint">{{ entry.variants|join(', ') or '—' }}</td>
+          <td>
+            {% if entry.inherited %}
+              <span class="hint">Унаследовано</span>
+            {% elif entry.attached %}
+              <span class="hint">Уже добавлено</span>
+            {% else %}
+              <form method="post" action="/app/categories/{{ selected_category_id }}/parameters">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="parameter_id" value="{{ entry.id }}">
+                <button class="secondary" type="submit">Привязать</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 </div>
 {% endif %}
 {% endif %}
