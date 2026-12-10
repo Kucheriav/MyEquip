@@ -111,6 +111,23 @@ def safe_next(target: Optional[str]) -> str:
     return target
 
 
+def form_int(value: Optional[str]) -> Optional[int]:
+    """An optional integer form field: "" means "not chosen".
+
+    A browser always submits a <select>, so its empty "Нет" option
+    arrives as an empty string. Declaring the field as Optional[int]
+    would make FastAPI reject the whole form with 422 before the route
+    runs, so optional selects are read as text and parsed here.
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def with_query(path: str, **params) -> str:
     query = urlencode({key: value for key, value in params.items() if value not in (None, "")})
     return f"{path}?{query}" if query else path

@@ -13,8 +13,8 @@ from app.config import config
 from app.web import auth, bff
 from app.web.common import (
     ACTIVE_DISTRIBUTION_STATUSES, ITEM_STATUSES, active_by_item, all_pages,
-    club_members, club_storages, csrf_error, fio, is_staff, overdue_days,
-    page_request, pager, render, redirect, with_query,
+    club_members, club_storages, csrf_error, fio, form_int, is_staff,
+    overdue_days, page_request, pager, render, redirect, with_query,
 )
 from app.web.export import (
     csv_response, export_date, export_filename, json_response, now_iso,
@@ -521,7 +521,7 @@ async def issue_item(
 async def accept_item(
     request: Request,
     distribution_id: int,
-    storage_id: Optional[int] = Form(None),
+    storage_id: str = Form(""),
     accepting_date: str = Form(""),
     comment: str = Form(""),
     view: str = Form(""),
@@ -541,8 +541,9 @@ async def accept_item(
         "accepter_id": user["id"],
         "accepting_date": parse_date(accepting_date, date.today()),
     }
-    if storage_id:
-        payload["storage_id"] = storage_id
+    storage = form_int(storage_id)
+    if storage is not None:
+        payload["storage_id"] = storage
     if comment.strip():
         payload["comment"] = comment.strip()
 

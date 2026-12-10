@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, Form, Request
 
 from app.web import auth, bff
 from app.web.common import (
-    club_staff, club_storages, csrf_error, fio, is_staff, page_request, pager,
-    render, redirect,
+    club_staff, club_storages, csrf_error, fio, form_int, is_staff,
+    page_request, pager, render, redirect,
 )
 
 router = APIRouter(include_in_schema=False)
@@ -211,7 +211,7 @@ async def report_breakdown(
     request: Request,
     item_id: int = Form(...),
     comment: str = Form(...),
-    repairer_id: Optional[int] = Form(None),
+    repairer_id: str = Form(""),
     csrf_token: str = Form(""),
     user: dict = Depends(auth.require_user),
 ):
@@ -228,7 +228,7 @@ async def report_breakdown(
         "item_id": item_id,
         "comment": comment.strip(),
         "date": date.today().isoformat(),
-        "repairer_id": repairer_id or None,
+        "repairer_id": form_int(repairer_id),
     }
 
     status, data = await bff.post(

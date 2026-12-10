@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, Form, Request
 
 from app.web import auth, bff
 from app.web.common import (
-    PARAM_TYPES, PARAM_TYPE_LABELS, csrf_error, is_staff, led_clubs, render,
-    redirect,
+    PARAM_TYPES, PARAM_TYPE_LABELS, csrf_error, form_int, is_staff, led_clubs,
+    render, redirect,
 )
 
 router = APIRouter(include_in_schema=False)
@@ -146,7 +146,7 @@ async def create_category(
     request: Request,
     club_id: int = Form(...),
     title: str = Form(...),
-    parent_id: Optional[int] = Form(None),
+    parent_id: str = Form(""),
     csrf_token: str = Form(""),
     user: dict = Depends(auth.require_user),
 ):
@@ -159,8 +159,9 @@ async def create_category(
         return redirect("/app/categories", error="Укажите название категории")
 
     payload = {"title": title.strip(), "club_id": club_id}
-    if parent_id:
-        payload["parent_id"] = parent_id
+    parent = form_int(parent_id)
+    if parent is not None:
+        payload["parent_id"] = parent
 
     status, data = await bff.post(
         "/api/categories/", auth.session_token(request), payload)

@@ -252,6 +252,7 @@ def main():
     reported = browser.post(f"{BASE_URL}/app/breakdowns", allow_redirects=False, data={
         "item_id": item_id,
         "comment": "порвалась лямка",
+        "repairer_id": "",
         "csrf_token": csrf,
     })
     check("breakdown redirects back with a success flash",
@@ -394,7 +395,7 @@ def main():
     category_title = f"Веб-палатки-{STAMP}"
     created_category = browser.post(f"{BASE_URL}/app/categories", allow_redirects=False,
                                     data={"club_id": club_id, "title": category_title,
-                                          "csrf_token": csrf})
+                                          "parent_id": "", "csrf_token": csrf})
     check("category is created through the web form",
           created_category.status_code == 303
           and "ok=category_created" in created_category.headers.get("location", ""),
@@ -405,6 +406,23 @@ def main():
     check("the new category exists",
           any(c["id"] == new_category_id and c["title"] == category_title
               for c in categories_api), categories_api)
+
+    child_title = f"Веб-подкатегория-{STAMP}"
+    created_child = browser.post(f"{BASE_URL}/app/categories", allow_redirects=False,
+                                 data={"club_id": club_id, "title": child_title,
+                                       "parent_id": new_category_id,
+                                       "csrf_token": csrf})
+    check("subcategory is created through the web form",
+          created_child.status_code == 303
+          and "ok=category_created" in created_child.headers.get("location", ""),
+          f"{created_child.status_code} {created_child.headers.get('location')}")
+    child_category_id = int(parse_qs(urlparse(
+        created_child.headers.get("location", "")).query).get("category_id", ["0"])[0])
+    categories_api = api.get(f"{BASE_URL}/api/categories/", headers=auth).json()
+    check("the subcategory keeps its parent",
+          any(c["id"] == child_category_id and c["title"] == child_title
+              and c["parent_id"] == new_category_id for c in categories_api),
+          categories_api)
 
     attached = browser.post(
         f"{BASE_URL}/app/categories/{new_category_id}/parameters",
