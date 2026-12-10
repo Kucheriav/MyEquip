@@ -71,6 +71,7 @@ FLASH_MESSAGES = {
     "parameter_attached": "Свойство добавлено к категории",
     "parameter_detached": "Свойство отвязано от категории",
     "parameter_updated": "Свойство сохранено",
+    "property_deleted": "Свойство удалено",
     "item_created": "Снаряжение добавлено",
     "item_updated": "Снаряжение сохранено",
     "item_deleted": "Снаряжение удалено",

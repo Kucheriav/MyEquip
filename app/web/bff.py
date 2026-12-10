@@ -149,6 +149,11 @@ MESSAGES = {
     "Only JPEG, PNG and WebP images are supported":
         "Поддерживаются только изображения JPEG, PNG и WebP",
     "Too many photos for this item": "У вещи слишком много фотографий",
+    "Parameter is used by items and cannot be deleted":
+        "Свойство используется у вещей — удаление запрещено",
+    "Parameter is still attached to categories":
+        "Свойство привязано к категориям — сначала отвяжите его",
+    "Parameter not found": "Свойство не найдено",
 }
 
 

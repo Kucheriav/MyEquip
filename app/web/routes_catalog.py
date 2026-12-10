@@ -358,37 +358,25 @@ async def edit_parameter_page(
         request, "parameter_edit.html", user=user, active="categories",
         category_id=category_id, category_title=category.get("title", ""),
         parameter=parameter,
+        action=f"/app/categories/{category_id}/parameters/{parameter_id}/edit",
+        cancel_href=f"/app/categories?category_id={category_id}",
         variants=", ".join(value["value"] for value in values or []),
         type_label=PARAM_TYPE_LABELS.get(
             parameter.get("param_type"), parameter.get("param_type", "")),
     )
 
 
-@router.post("/app/categories/{category_id}/parameters/{parameter_id}/edit")
-async def update_parameter(
-    request: Request,
-    category_id: int,
-    parameter_id: int,
-    name: str = Form(""),
-    variants: str = Form(""),
-    csrf_token: str = Form(""),
-    user: dict = Depends(auth.require_user),
-):
-    if not auth.check_csrf(request, csrf_token):
-        return csrf_error(request)
-    if not is_staff(user):
-        return redirect("/app/categories", category_id=category_id,
-                        error="Недостаточно прав")
+async def _save_parameter(token: str, parameter_id: int, name: str,
+                          variants: str) -> tuple[Optional[str], list[str]]:
+    """Rename a global property and sync its variants.
 
-    token = auth.session_token(request)
-    if await _led_category(token, user, category_id) is None:
-        return redirect("/app/categories", category_id=category_id,
-                        error="Недостаточно прав")
-
+    Returns ``(error, skipped)``: a user-facing error, or the variants
+    kept because items already use them. The type is never changed: its
+    values are already stored, and text -> number would break items.
+    """
     clean_name = name.strip()
     if not clean_name:
-        return redirect("/app/categories", category_id=category_id,
-                        error="Введите название свойства")
+        return "Введите название свойства", []
 
     # Names are reused globally: renaming to a name that already exists
     # would create two identical properties.
@@ -400,17 +388,13 @@ async def update_parameter(
         None,
     )
     if duplicate is not None:
-        return redirect(
-            "/app/categories", category_id=category_id,
-            error=f"Свойство «{duplicate['name']}» уже существует — привяжите его к категории")
+        return (f"Свойство «{duplicate['name']}» уже существует — "
+                "привяжите его к категории"), []
 
-    # The type is deliberately not editable here: its values are already
-    # stored, and turning text into a number would break existing items.
     status, data = await bff.put(
         f"/api/parameters/{parameter_id}", token, {"name": clean_name})
     if status != 200:
-        return redirect("/app/categories", category_id=category_id,
-                        error=bff.error_detail(data))
+        return bff.error_detail(data), []
 
     # Variants are global too: add new ones, drop unused old ones. A value
     # used by an item is kept so no item loses its value.
@@ -449,15 +433,170 @@ async def update_parameter(
             "/api/values/", token,
             {"value": text, "parameter_id": parameter_id})
         if add_status != 201:
-            return redirect("/app/categories", category_id=category_id,
-                            error=bff.error_detail(add_data))
+            return bff.error_detail(add_data), skipped
 
+    return None, skipped
+
+
+@router.post("/app/categories/{category_id}/parameters/{parameter_id}/edit")
+async def update_parameter(
+    request: Request,
+    category_id: int,
+    parameter_id: int,
+    name: str = Form(""),
+    variants: str = Form(""),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_staff(user):
+        return redirect("/app/categories", category_id=category_id,
+                        error="Недостаточно прав")
+
+    token = auth.session_token(request)
+    if await _led_category(token, user, category_id) is None:
+        return redirect("/app/categories", category_id=category_id,
+                        error="Недостаточно прав")
+
+    error, skipped = await _save_parameter(token, parameter_id, name, variants)
+    if error:
+        return redirect("/app/categories", category_id=category_id,
+                        error=error)
     if skipped:
         return redirect(
             "/app/categories", category_id=category_id, ok="parameter_updated",
             error="Значения используются вещами и оставлены: " + ", ".join(skipped))
     return redirect("/app/categories", category_id=category_id,
                     ok="parameter_updated")
+
+
+# ---------- global property registry ----------
+def _as_list(payload) -> list:
+    return payload if isinstance(payload, list) else []
+
+
+def _can_manage_properties(user: dict) -> bool:
+    return bool(led_clubs(user)) or user.get("role") == "leader"
+
+
+@router.get("/app/properties")
+async def properties_page(
+    request: Request,
+    q: str = "",
+    user: dict = Depends(auth.require_user),
+):
+    if not is_staff(user):
+        return render(request, "tourist.html", user=user)
+
+    token = auth.session_token(request)
+    _, parameters = await bff.get("/api/parameters/", token, limit=1000)
+    _, usage = await bff.get("/api/parameters/usage", token)
+    _, values = await bff.get("/api/values/", token, limit=1000)
+    usage_by_id = {
+        entry.get("parameter_id"): entry for entry in _as_list(usage)
+    }
+    variants_by_parameter: dict[int, list[str]] = {}
+    for value in _as_list(values):
+        variants_by_parameter.setdefault(
+            value["parameter_id"], []).append(value["value"])
+
+    rows = []
+    for parameter in _as_list(parameters):
+        counts = usage_by_id.get(parameter["id"], {})
+        rows.append({
+            **parameter,
+            "type_label": PARAM_TYPE_LABELS.get(
+                parameter.get("param_type"), parameter.get("param_type", "")),
+            "variants": variants_by_parameter.get(parameter["id"], []),
+            # Explicit names: plain "items" would be shadowed by dict.items
+            # inside the template and render the method instead of a count.
+            "category_count": int(counts.get("categories") or 0),
+            "item_count": int(counts.get("items") or 0),
+        })
+
+    query = q.strip().lower()
+    if query:
+        rows = [row for row in rows if query in row["name"].lower()]
+    rows.sort(key=lambda row: row["name"].lower())
+
+    return render(
+        request, "properties.html", user=user, active="properties",
+        rows=rows, q=q, can_manage=_can_manage_properties(user),
+    )
+
+
+@router.get("/app/properties/{parameter_id}/edit")
+async def edit_property_page(
+    request: Request,
+    parameter_id: int,
+    user: dict = Depends(auth.require_user),
+):
+    if not is_staff(user):
+        return render(request, "tourist.html", user=user)
+    if not _can_manage_properties(user):
+        return redirect("/app/properties", error="Недостаточно прав")
+
+    token = auth.session_token(request)
+    code, parameter = await bff.get(f"/api/parameters/{parameter_id}", token)
+    if code != 200 or not isinstance(parameter, dict):
+        return redirect("/app/properties",
+                        error=bff.error_detail(parameter, "Свойство не найдено"))
+
+    _, values = await bff.get(f"/api/values/parameter/{parameter_id}", token)
+    return render(
+        request, "parameter_edit.html", user=user, active="properties",
+        parameter=parameter, category_title=None,
+        action=f"/app/properties/{parameter_id}/edit",
+        cancel_href="/app/properties",
+        variants=", ".join(value["value"] for value in values or []),
+        type_label=PARAM_TYPE_LABELS.get(
+            parameter.get("param_type"), parameter.get("param_type", "")),
+    )
+
+
+@router.post("/app/properties/{parameter_id}/edit")
+async def update_property(
+    request: Request,
+    parameter_id: int,
+    name: str = Form(""),
+    variants: str = Form(""),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not _can_manage_properties(user):
+        return redirect("/app/properties", error="Недостаточно прав")
+
+    error, skipped = await _save_parameter(
+        auth.session_token(request), parameter_id, name, variants)
+    if error:
+        return redirect("/app/properties", error=error)
+    if skipped:
+        return redirect(
+            "/app/properties", ok="parameter_updated",
+            error="Значения используются вещами и оставлены: " + ", ".join(skipped))
+    return redirect("/app/properties", ok="parameter_updated")
+
+
+@router.post("/app/properties/{parameter_id}/delete")
+async def delete_property(
+    request: Request,
+    parameter_id: int,
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not _can_manage_properties(user):
+        return redirect("/app/properties", error="Недостаточно прав")
+
+    status, data = await bff.delete(
+        f"/api/parameters/{parameter_id}", auth.session_token(request))
+    if status not in (200, 204):
+        return redirect("/app/properties", error=bff.error_detail(data))
+    return redirect("/app/properties", ok="property_deleted")
 
 
 @router.post("/app/categories/{category_id}/parameters/{parameter_id}/detach")

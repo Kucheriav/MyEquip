@@ -21,3 +21,11 @@ class ParameterResponse(ParameterBase):
 
     class Config:
         from_attributes = True
+
+
+class ParameterUsage(BaseModel):
+    """How widely a global property is used (for safe deletion)."""
+
+    parameter_id: int
+    categories: int
+    items: int

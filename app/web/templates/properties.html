@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Свойства — MyEquip{% endblock %}
+{% block content %}
+<h1>Свойства</h1>
+
+<div class="card">
+  <h2>Все свойства проекта</h2>
+  <p class="hint">
+    Свойства общие для всех категорий. Удалить можно только свойство,
+    которое нигде не привязано и не используется у вещей — так случайное
+    удаление не сотрёт данные.
+  </p>
+  <form method="get" action="/app/properties" class="grid">
+    <label class="field">
+      <span>Поиск</span>
+      <input type="search" name="q" value="{{ q }}"
+             placeholder="Название свойства">
+    </label>
+    <button type="submit">Найти</button>
+    {% if q %}
+    <a class="button secondary" href="/app/properties">Сбросить</a>
+    {% endif %}
+  </form>
+</div>
+
+<div class="card">
+  {% if rows %}
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Свойство</th><th>Тип</th><th>Варианты</th>
+          <th>Категорий</th><th>Вещей</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>{{ row.name }}</td>
+          <td>{{ row.type_label }}</td>
+          <td class="hint">{{ row.variants|join(', ') or '—' }}</td>
+          <td>{{ row.category_count }}</td>
+          <td>{{ row.item_count }}</td>
+          <td>
+            {% if can_manage %}
+            <div class="badge-row">
+              <a class="button secondary"
+                 href="/app/properties/{{ row.id }}/edit">Изменить</a>
+              {% if row.item_count %}
+                <span class="hint">Используется у вещей: {{ row.item_count }} — удаление запрещено</span>
+              {% elif row.category_count %}
+                <span class="hint">Привязано к категориям: {{ row.category_count }} — сначала отвяжите</span>
+              {% else %}
+                <form method="post"
+                      action="/app/properties/{{ row.id }}/delete"
+                      onsubmit='return confirm({{ ("Удалить свойство «" ~ row.name ~ "» навсегда?")|tojson }})'>
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button class="danger" type="submit">Удалить</button>
+                </form>
+              {% endif %}
+            </div>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">
+    {{ 'Ничего не найдено.' if q else 'Свойств пока нет — добавьте их на странице категорий.' }}
+  </p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -470,6 +470,54 @@ def main():
               < catalog_view.text.index("Состояние"),
           catalog_view.text[:800])
 
+    # The global property registry: usage counters, search, edit, delete.
+    properties_page = browser.get(f"{BASE_URL}/app/properties")
+    expect("properties page renders", properties_page, 200)
+    check("the properties page lists the property with usage",
+          "Состояние" in properties_page.text
+          and "Привязано к категориям: 1" in properties_page.text,
+          properties_page.text[:600])
+
+    free_title = f"Свободное-{STAMP}"
+    free_param = api.post(f"{BASE_URL}/api/parameters/", headers=auth,
+                          json={"name": free_title, "param_type": "str"}).json()
+    free_param_id = free_param["id"]
+    search_page = browser.get(f"{BASE_URL}/app/properties",
+                              params={"q": "Состояние"})
+    check("properties search keeps only matches",
+          "Состояние" in search_page.text
+          and free_title not in search_page.text,
+          search_page.text[:600])
+
+    free_edit = browser.get(f"{BASE_URL}/app/properties/{free_param_id}/edit")
+    expect("registry edit form renders", free_edit, 200)
+    free_renamed = f"{free_title}-2"
+    free_saved = browser.post(
+        f"{BASE_URL}/app/properties/{free_param_id}/edit",
+        allow_redirects=False,
+        data={"name": free_renamed, "variants": "", "csrf_token": csrf})
+    check("a property is edited from the registry",
+          free_saved.status_code == 303
+          and "ok=parameter_updated" in free_saved.headers.get("location", "")
+          and "/app/properties" in free_saved.headers.get("location", ""),
+          f"{free_saved.status_code} {free_saved.headers.get('location')}")
+    renamed_params = api.get(f"{BASE_URL}/api/parameters/", headers=auth).json()
+    check("the registry rename is saved",
+          any(p["id"] == free_param_id and p["name"] == free_renamed
+              for p in renamed_params), renamed_params)
+
+    free_deleted = browser.post(
+        f"{BASE_URL}/app/properties/{free_param_id}/delete",
+        allow_redirects=False, data={"csrf_token": csrf})
+    check("an unused property is deleted from the registry",
+          free_deleted.status_code == 303
+          and "ok=property_deleted" in free_deleted.headers.get("location", ""),
+          f"{free_deleted.status_code} {free_deleted.headers.get('location')}")
+    params_after_delete = api.get(f"{BASE_URL}/api/parameters/", headers=auth).json()
+    check("the deleted property is gone from the API",
+          all(p["id"] != free_param_id for p in params_after_delete),
+          params_after_delete)
+
     # Edit a property: its name and variants are safe to change, the type
     # is locked because item values are already stored.
     editable_title = f"Правка-{STAMP}"
@@ -630,6 +678,23 @@ def main():
     check("the item stores the chosen property value",
           any(p["parameter_id"] == state_param["id"] and p["value_id"] == chosen_value
               for p in item_params_api), item_params_api)
+
+    used_delete = browser.post(
+        f"{BASE_URL}/app/properties/{state_param['id']}/delete",
+        allow_redirects=False, data={"csrf_token": csrf})
+    check("a property used by an item cannot be deleted",
+          used_delete.status_code == 303
+          and "error=" in used_delete.headers.get("location", ""),
+          used_delete.headers.get("location"))
+    item_params_after_delete = api.get(
+        f"{BASE_URL}/api/item-parameters/item/{new_item_id}", headers=auth).json()
+    check("the blocked deletion keeps the item value",
+          any(p["parameter_id"] == state_param["id"]
+              for p in item_params_after_delete),
+          item_params_after_delete)
+    used_page = browser.get(f"{BASE_URL}/app/properties")
+    check("the properties page shows the item usage",
+          "Используется у вещей: 1" in used_page.text, used_page.text[:800])
 
     list_page = browser.get(f"{BASE_URL}/app/items")
     check("the items list shows the property in Russian",

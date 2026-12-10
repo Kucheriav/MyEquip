@@ -528,6 +528,94 @@ expect(
     re_params,
 )
 
+# ============ 9b. Global property usage and safe deletion ============
+usage_rows = requests.get(f"{BASE_URL}/parameters/usage", headers=auth).json()
+usage_by_id = {row["parameter_id"]: row for row in usage_rows}
+expect(
+    "usage counters: a detached property is still used by an item",
+    usage_by_id.get(parameter_id, {}).get("categories") == 0
+    and usage_by_id.get(parameter_id, {}).get("items") == 1,
+    usage_by_id.get(parameter_id),
+)
+
+check(
+    "a property used by items cannot be deleted",
+    requests.delete(f"{BASE_URL}/parameters/{parameter_id}", headers=auth),
+    400,
+)
+expect(
+    "the blocked property still exists",
+    requests.get(f"{BASE_URL}/parameters/{parameter_id}", headers=auth).status_code == 200,
+)
+
+attached_only = check(
+    "create a property that is only attached",
+    requests.post(f"{BASE_URL}/parameters/", headers=auth, json={
+        "name": f"Только-привязка-{stamp}", "param_type": "str",
+    }),
+    201,
+)
+attached_only_id = attached_only["id"]
+check(
+    "attach the temporary property",
+    requests.post(f"{BASE_URL}/categories/{category_id}/parameters", headers=auth,
+                  json={"parameter_id": attached_only_id}),
+    201,
+)
+attached_usage = requests.get(f"{BASE_URL}/parameters/usage", headers=auth).json()
+expect(
+    "usage counters: the property is attached to one category",
+    next((row for row in attached_usage
+          if row["parameter_id"] == attached_only_id), {}).get("categories") == 1,
+)
+check(
+    "an attached property cannot be deleted",
+    requests.delete(f"{BASE_URL}/parameters/{attached_only_id}", headers=auth),
+    400,
+)
+check(
+    "detach the temporary property",
+    requests.delete(
+        f"{BASE_URL}/categories/{category_id}/parameters/{attached_only_id}",
+        headers=auth),
+    204,
+)
+check(
+    "a detached unused property is deleted",
+    requests.delete(f"{BASE_URL}/parameters/{attached_only_id}", headers=auth),
+    204,
+)
+check(
+    "the deleted property is gone",
+    requests.get(f"{BASE_URL}/parameters/{attached_only_id}", headers=auth),
+    404,
+)
+
+free_param = check(
+    "create a free property",
+    requests.post(f"{BASE_URL}/parameters/", headers=auth, json={
+        "name": f"Свободное-{stamp}", "param_type": "str",
+    }),
+    201,
+)
+free_param_id = free_param["id"]
+free_usage = requests.get(f"{BASE_URL}/parameters/usage", headers=auth).json()
+expect(
+    "usage counters: a fresh property is unused",
+    next((row for row in free_usage
+          if row["parameter_id"] == free_param_id), {}).get("items") == 0,
+)
+check(
+    "a free property is deleted",
+    requests.delete(f"{BASE_URL}/parameters/{free_param_id}", headers=auth),
+    204,
+)
+check(
+    "the free property is gone",
+    requests.get(f"{BASE_URL}/parameters/{free_param_id}", headers=auth),
+    404,
+)
+
 # ============ 10. Distribution: issue by leader, return by storekeeper ============
 check(
     "issue where the giver is a tourist rejected with 400",

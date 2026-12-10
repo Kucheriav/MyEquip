@@ -5,12 +5,14 @@
 
 <div class="card">
   <p class="hint">
+    {% if category_title %}
     Категория: «{{ category_title }}». Свойство общее для всех категорий:
     новое название увидят везде.
+    {% else %}
+    Свойство общее для всех категорий: новое название увидят везде.
+    {% endif %}
   </p>
-  <form method="post"
-        action="/app/categories/{{ category_id }}/parameters/{{ parameter.id }}/edit"
-        class="issue-form">
+  <form method="post" action="{{ action }}" class="issue-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <label class="field">
@@ -39,8 +41,7 @@
 
     <div class="badge-row">
       <button type="submit">Сохранить</button>
-      <a class="button secondary"
-         href="/app/categories?category_id={{ category_id }}">Отмена</a>
+      <a class="button secondary" href="{{ cancel_href }}">Отмена</a>
     </div>
   </form>
 </div>
