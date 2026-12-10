@@ -120,6 +120,8 @@ async def categories_page(
     selected = category_id
     if selected not in titles:
         selected = categories[0]["id"] if categories else None
+    selected_category = next(
+        (category for category in categories if category["id"] == selected), None)
     parameters = await _category_parameters(token, selected) if selected else []
 
     rows = [
@@ -136,6 +138,8 @@ async def categories_page(
         rows=rows, categories=categories, clubs=_led_club_list(user, clubs),
         club_names=club_names, led_ids=set(led_clubs(user)),
         selected_category_id=selected, selected_title=titles.get(selected, ""),
+        selected_club_id=(
+            selected_category["club_id"] if selected_category else None),
         parameters=parameters, param_types=PARAM_TYPES,
         api_error=bff.error_detail(categories) if code >= 400 else None,
     )

@@ -407,6 +407,13 @@ def main():
           any(c["id"] == new_category_id and c["title"] == category_title
               for c in categories_api), categories_api)
 
+    category_view = browser.get(
+        f"{BASE_URL}/app/categories", params={"category_id": new_category_id})
+    check("a new category offers the add-property form",
+          "Добавить свойство к категории" in category_view.text
+          and f"/app/categories/{new_category_id}/parameters" in category_view.text,
+          category_view.text[:400])
+
     child_title = f"Веб-подкатегория-{STAMP}"
     created_child = browser.post(f"{BASE_URL}/app/categories", allow_redirects=False,
                                  data={"club_id": club_id, "title": child_title,

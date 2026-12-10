@@ -90,7 +90,7 @@
             {{ parameter.variants|map(attribute='value')|join(', ') or '—' }}
           </td>
           <td>
-            {% if not parameter.inherited and selected_category_id in led_ids %}
+            {% if not parameter.inherited and selected_club_id in led_ids %}
             <form method="post"
                   action="/app/categories/{{ selected_category_id }}/parameters/{{ parameter.id }}/detach"
                   onsubmit="return confirm('Отвязать свойство от категории?')">
@@ -109,7 +109,7 @@
   {% endif %}
 </div>
 
-{% if selected_category_id in led_ids %}
+{% if selected_club_id in led_ids %}
 <div class="card">
   <h2>Добавить свойство к категории</h2>
   <p class="hint">
