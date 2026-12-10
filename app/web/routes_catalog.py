@@ -103,6 +103,18 @@ async def _category_parameters(token: str, category_id: int,
     return result
 
 
+# Every item already has these columns, so they are not properties: they
+# are listed first, read-only, to stop people from creating duplicates.
+BUILTIN_ITEM_FIELDS = (
+    ("Наименование", "Текст"),
+    ("Серийный номер", "Текст"),
+    ("Статус", "Список"),
+    ("Клуб", "Справочник"),
+    ("Категория", "Справочник"),
+    ("Склад", "Справочник"),
+)
+
+
 def _parameter_catalog(parameters: list, values: list) -> list:
     """Every reusable property, with a readable type and its variants.
 
@@ -124,6 +136,19 @@ def _parameter_catalog(parameters: list, values: list) -> list:
             ],
         }
         for parameter in parameters or []
+    ]
+
+
+def _builtin_catalog() -> list:
+    return [
+        {
+            "id": None,
+            "name": name,
+            "type_label": type_label,
+            "variants": [],
+            "status": "builtin",
+        }
+        for name, type_label in BUILTIN_ITEM_FIELDS
     ]
 
 
@@ -172,6 +197,9 @@ async def categories_page(
     # the rest of the global catalog: one list instead of two tables.
     catalog.sort(key=lambda entry: (status_order[entry["status"]],
                                     entry["name"].lower()))
+    # Built-in item columns are not properties and stay on top in a fixed
+    # order (name, serial number, status...) with no actions.
+    catalog = _builtin_catalog() + catalog
 
     rows = [
         {

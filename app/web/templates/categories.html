@@ -75,8 +75,8 @@
 <div class="card">
   <h2>Свойства категории «{{ selected_title }}»</h2>
   <p class="hint">
-    Это общий список свойств: сверху свойства этой категории, затем
-    унаследованные от родителя, затем остальные свойства проекта.
+    Это общий список свойств: сверху встроенные поля вещи, затем свойства
+    этой категории, унаследованные от родителя и остальные свойства проекта.
     «Отвязать» убирает свойство только из этой категории — само свойство
     остаётся в общем списке и у других категорий.
   </p>
@@ -93,7 +93,9 @@
           <td>{{ entry.type_label }}</td>
           <td class="hint">{{ entry.variants|join(', ') or '—' }}</td>
           <td>
-            {% if entry.status == 'inherited' %}
+            {% if entry.status == 'builtin' %}
+              <span class="badge">Встроенное</span>
+            {% elif entry.status == 'inherited' %}
               <span class="badge">Унаследовано</span>
             {% elif entry.status == 'attached' %}
               <span class="badge available">В категории</span>
@@ -102,7 +104,9 @@
             {% endif %}
           </td>
           <td>
-            {% if selected_club_id in led_ids %}
+            {% if entry.status == 'builtin' %}
+              <span class="hint">Есть у каждой вещи</span>
+            {% elif selected_club_id in led_ids %}
               {% if entry.status == 'inherited' %}
                 <span class="hint">От родителя</span>
               {% elif entry.status == 'attached' %}
@@ -145,8 +149,8 @@
   </p>
   <p class="hint">
     Встроенные поля вещи — <b>наименование</b>, <b>серийный номер</b>,
-    статус, клуб, категория и склад — уже есть у каждой вещи. Добавлять
-    их как свойства не нужно.
+    статус, клуб, категория и склад — показаны первыми в общем списке и
+    уже есть у каждой вещи. Добавлять их как свойства не нужно.
   </p>
   <form method="post" action="/app/categories/{{ selected_category_id }}/parameters" class="issue-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -157,7 +161,9 @@
              placeholder="Например: Температура комфорта" required>
       <datalist id="parameter-names">
         {% for entry in catalog %}
+        {% if entry.status != 'builtin' %}
         <option value="{{ entry.name }}"></option>
+        {% endif %}
         {% endfor %}
       </datalist>
     </label>

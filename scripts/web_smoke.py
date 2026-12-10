@@ -461,6 +461,14 @@ def main():
           and "Состояние" in catalog_view.text
           and "В категории" in catalog_view.text,
           catalog_view.text[:600])
+    check("built-in item fields head the common list",
+          "Наименование" in catalog_view.text
+          and "Серийный номер" in catalog_view.text
+          and "Встроенное" in catalog_view.text
+          and "Есть у каждой вещи" in catalog_view.text
+          and catalog_view.text.index("Наименование")
+              < catalog_view.text.index("Состояние"),
+          catalog_view.text[:800])
 
     # Edit a property: its name and variants are safe to change, the type
     # is locked because item values are already stored.
