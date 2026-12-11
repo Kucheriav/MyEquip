@@ -13,7 +13,9 @@ from app.schemas.item_schema import (
     ItemUpdate,
 )
 from app.dependencies import require_auth
-from app.models import Item, ItemParameterValue, ItemPhoto, User
+from app.models import (
+    Breakdown, Distribution, Item, ItemParameterValue, ItemPhoto, Transfer, User,
+)
 from app.services import access_service, photo_service
 
 router = APIRouter(prefix="/api/items", tags=["items"], dependencies=[Depends(require_auth)])
@@ -455,6 +457,25 @@ def delete_item(
     """Delete item (leader of the club only; storekeepers cannot)"""
     db_item = _get_visible_item(db, current_user, item_id)
     access_service.ensure_leader(db, current_user, db_item.club_id)
+    has_history = (
+        db.query(Distribution.id)
+        .filter(Distribution.item_id == item_id)
+        .first()
+        is not None
+        or db.query(Transfer.id)
+        .filter(Transfer.item_id == item_id)
+        .first()
+        is not None
+        or db.query(Breakdown.id)
+        .filter(Breakdown.item_id == item_id)
+        .first()
+        is not None
+    )
+    if has_history:
+        raise HTTPException(
+            status_code=400,
+            detail="Item has history and cannot be deleted",
+        )
     relative_paths = [
         photo.file_path
         for photo in db.query(ItemPhoto).filter(ItemPhoto.item_id == item_id).all()
