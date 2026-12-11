@@ -14,7 +14,7 @@ from app.web import auth, bff
 from app.web.common import (
     ACTIVE_DISTRIBUTION_STATUSES, ITEM_STATUSES, active_by_item, all_pages,
     club_members, club_storages, csrf_error, fio, form_int, is_staff,
-    overdue_days, page_request, pager, render, redirect, with_query,
+    overdue_days, page_request, pager, render, redirect, safe_next, with_query,
 )
 from app.web.export import (
     csv_response, export_date, export_filename, json_response, now_iso,
@@ -350,6 +350,7 @@ async def items_page(
     export_params = dict(filters)
     groups_view_url = with_query("/app/items", view="groups", **filters)
     units_view_url = with_query("/app/items", view="units", **filters)
+    return_url = with_query("/app/items", view=view, page=page, **filters)
 
     if view == "units":
         _, item_parameters = await bff.get(
@@ -385,6 +386,7 @@ async def items_page(
             filters=filters, q=q or "",
             api_error=bff.error_detail(raw_items) if code >= 400 else None,
             groups_view_url=groups_view_url, units_view_url=units_view_url,
+            return_url=return_url,
         )
 
     code, raw_groups = await bff.get(
@@ -423,6 +425,7 @@ async def items_page(
         filters=filters, q=q or "",
         api_error=bff.error_detail(raw_groups) if code >= 400 else None,
         groups_view_url=groups_view_url, units_view_url=units_view_url,
+        return_url=return_url,
     )
 
 
@@ -1017,6 +1020,34 @@ async def create_item(
 
     return redirect("/app/items",
                     ok="items_created" if count > 1 else "item_created")
+
+
+@router.post("/app/items/{item_id}/duplicate")
+async def duplicate_item(
+    request: Request,
+    item_id: int,
+    quantity: str = Form("1"),
+    next: str = Form("/app/items"),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    target = safe_next(next)
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_staff(user):
+        return redirect("/app/items", error="Недостаточно прав")
+
+    count = form_int(quantity) or 1
+    if count < 1 or count > 100:
+        return redirect(target, error="Количество должно быть от 1 до 100")
+
+    status_code, data = await bff.post(
+        f"/api/items/{item_id}/duplicate",
+        auth.session_token(request), {"quantity": count})
+    if status_code != 201:
+        return redirect(target, error=bff.error_detail(data))
+    return redirect(
+        target, ok="item_duplicated" if count == 1 else "items_duplicated")
 
 
 @router.post("/app/items/{item_id}")
