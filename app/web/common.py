@@ -73,6 +73,7 @@ FLASH_MESSAGES = {
     "parameter_updated": "Свойство сохранено",
     "property_deleted": "Свойство удалено",
     "item_created": "Снаряжение добавлено",
+    "items_created": "Партия снаряжения добавлена",
     "item_updated": "Снаряжение сохранено",
     "item_deleted": "Снаряжение удалено",
     "photo_added": "Фотография добавлена",

@@ -15,12 +15,19 @@
   </div>
 </div>
 
+<div class="tabs">
+  <a class="tab {{ 'active' if view == 'groups' }}" href="{{ groups_view_url }}">По моделям</a>
+  <a class="tab {{ 'active' if view == 'units' }}" href="{{ units_view_url }}">Поштучно</a>
+</div>
+
 {% if api_error %}<div class="flash error">{{ api_error }}</div>{% endif %}
 
 <div class="card">
   <form method="get" action="/app/items" class="grid">
+    <input type="hidden" name="view" value="{{ view }}">
+    {% if filters.model %}<input type="hidden" name="model" value="{{ filters.model }}">{% endif %}
     <label class="field wide">
-      <span>Поиск по названию или серийному номеру</span>
+      <span>Поиск по названию, модели или серийному номеру</span>
       <input type="search" name="q" value="{{ q }}" placeholder="Например: палатка">
     </label>
     <label class="field">
@@ -52,66 +59,127 @@
     </label>
     <div class="grid">
       <button type="submit">Показать</button>
-      <a class="button secondary" href="/app/items">Сбросить</a>
+      <a class="button secondary" href="/app/items?view={{ view }}">Сбросить</a>
     </div>
   </form>
+  {% if filters.model %}
+  <p class="hint">
+    Показаны только экземпляры модели «{{ filters.model }}».
+    <a href="/app/items?view={{ view }}&club_id={{ filters.club_id or '' }}&category_id=">Сбросить модель</a>
+  </p>
+  {% endif %}
 </div>
 
 <div class="card">
   <h2>{% if pager.page > 1 %}Страница {{ pager.page }} · {% endif %}Показано: {{ pager.count }}</h2>
-  {% if items %}
-  <div class="scroll">
-    <table>
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th class="col-name">Название</th>
-          <th>Клуб</th>
-          <th>Категория</th>
-          <th>Склад</th>
-          <th>Статус</th>
-          <th>Серийный номер</th>
-          <th>Свойства</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for item in items %}
-        <tr class="{{ 'overdue' if overdue_by_item.get(item.id) }}">
-          <td>{{ item.id }}</td>
-          <td class="col-name">
-            <div class="name-cell">
-              {% if cover_by_item.get(item.id) %}
-              <img class="thumb"
-                   src="/app/items/{{ item.id }}/photos/{{ cover_by_item[item.id] }}/file"
-                   alt="" loading="lazy">
-              {% else %}
-              <span class="thumb placeholder" aria-hidden="true"></span>
-              {% endif %}
-              <a href="/app/items/{{ item.id }}">{{ item.name }}</a>
-            </div>
-          </td>
-          <td>{{ club_names.get(item.club_id, '—') }}</td>
-          <td>{{ category_names.get(item.category_id, '—') }}</td>
-          <td>{{ storage_names.get(item.storage_id, '—') }}</td>
-          <td>
-            <div class="badge-row">
-              <span class="badge {{ item.status }}">{{ translate_status(item.status) }}</span>
-              {% if overdue_by_item.get(item.id) %}
-              <span class="badge overdue">{{ overdue_label }} · {{ overdue_by_item[item.id] }} дн.</span>
-              {% endif %}
-            </div>
-          </td>
-          <td>{{ item.serial_number or '—' }}</td>
-          <td class="hint">{{ props_by_item.get(item.id) or '—' }}</td>
-          <td><a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a></td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+
+  {% if view == 'groups' %}
+    {% if groups %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th class="col-name">Модель</th>
+            <th>Клуб</th>
+            <th>Категория</th>
+            <th>Всего</th>
+            <th>Доступно</th>
+            <th>Выдано</th>
+            <th>Ремонт</th>
+            <th>Потеряно</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for group in groups %}
+          <tr>
+            <td class="col-name">
+              <div class="name-cell">
+                {% if group.photo_item_id %}
+                <img class="thumb"
+                     src="/app/items/{{ group.photo_item_id }}/photos/{{ cover_by_item[group.photo_item_id] }}/file"
+                     alt="" loading="lazy">
+                {% else %}
+                <span class="thumb placeholder" aria-hidden="true"></span>
+                {% endif %}
+                <a href="{{ group.single_item_url or group.units_url }}">{{ group.model }}</a>
+              </div>
+            </td>
+            <td>{{ group.club_name or '—' }}</td>
+            <td>{{ group.category_title or '—' }}</td>
+            <td>{{ group.total }}</td>
+            <td>{{ group.available }}</td>
+            <td>{{ group.issued }}</td>
+            <td>{{ group.maintenance }}</td>
+            <td>{{ group.lost }}</td>
+            <td>
+              <a class="button secondary" href="{{ group.units_url }}">Экземпляры</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">По этим условиям снаряжения нет.</p>
+    {% endif %}
   {% else %}
-  <p class="empty">По этим условиям снаряжения нет.</p>
+    {% if items %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th class="col-name">Название</th>
+            <th>Модель</th>
+            <th>Клуб</th>
+            <th>Категория</th>
+            <th>Склад</th>
+            <th>Статус</th>
+            <th>Серийный номер</th>
+            <th>Свойства</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr class="{{ 'overdue' if overdue_by_item.get(item.id) }}">
+            <td>{{ item.id }}</td>
+            <td class="col-name">
+              <div class="name-cell">
+                {% if cover_by_item.get(item.id) %}
+                <img class="thumb"
+                     src="/app/items/{{ item.id }}/photos/{{ cover_by_item[item.id] }}/file"
+                     alt="" loading="lazy">
+                {% else %}
+                <span class="thumb placeholder" aria-hidden="true"></span>
+                {% endif %}
+                <a href="/app/items/{{ item.id }}">{{ item.name }}</a>
+              </div>
+            </td>
+            <td>{{ item.model or '—' }}</td>
+            <td>{{ club_names.get(item.club_id, '—') }}</td>
+            <td>{{ category_names.get(item.category_id, '—') }}</td>
+            <td>{{ storage_names.get(item.storage_id, '—') }}</td>
+            <td>
+              <div class="badge-row">
+                <span class="badge {{ item.status }}">{{ translate_status(item.status) }}</span>
+                {% if overdue_by_item.get(item.id) %}
+                <span class="badge overdue">{{ overdue_label }} · {{ overdue_by_item[item.id] }} дн.</span>
+                {% endif %}
+              </div>
+            </td>
+            <td>{{ item.serial_number or '—' }}</td>
+            <td class="hint">{{ props_by_item.get(item.id) or '—' }}</td>
+            <td><a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">По этим условиям снаряжения нет.</p>
+    {% endif %}
   {% endif %}
   {% include "_pager.html" %}
 </div>

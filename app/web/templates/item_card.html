@@ -13,10 +13,17 @@
       {% if item.serial_number %}
       <span class="hint">Серийный номер: {{ item.serial_number }}</span>
       {% endif %}
+      {% if item.model %}
+      <span class="hint">Модель: {{ item.model }}</span>
+      {% endif %}
     </div>
   </div>
   <div class="grid">
     <a class="button secondary" href="/app/items">К списку</a>
+    {% if item.model %}
+    <a class="button secondary"
+       href="/app/items?view=units&club_id={{ item.club_id }}&category_id={{ item.category_id }}&model={{ item.model|urlencode }}">Экземпляры модели</a>
+    {% endif %}
     <a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a>
   </div>
 </div>
@@ -28,6 +35,7 @@
       <dl class="details">
         <dt>Клуб</dt><dd>{{ club_name or '—' }}</dd>
         <dt>Категория</dt><dd>{{ category_title or '—' }}</dd>
+        <dt>Модель</dt><dd>{{ item.model or '—' }}</dd>
         <dt>Склад</dt><dd>{{ storage_name or '—' }}</dd>
         <dt>Статус</dt><dd>{{ translate_status(item.status) }}</dd>
         <dt>Серийный номер</dt><dd>{{ item.serial_number or '—' }}</dd>

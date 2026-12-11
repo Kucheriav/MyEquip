@@ -8,9 +8,32 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <label class="field">
-      <span>Название</span>
+      <span>{{ 'Название единицы' if mode == 'edit' else 'Название / модель' }}</span>
       <input type="text" name="name" value="{{ item.name if item else '' }}" required>
+      {% if mode == 'edit' %}
+      <span class="hint">
+        Модель — общая группа для одинаковых вещей; название — как эта
+        единица подписана в списках.
+      </span>
+      {% else %}
+      <span class="hint">
+        При количестве больше одного это имя модели; единицы получат
+        названия «… №1», «… №2».
+      </span>
+      {% endif %}
     </label>
+
+    {% if mode == 'edit' %}
+    <label class="field">
+      <span>Модель</span>
+      <input type="text" name="model" value="{{ item.model or item.name }}">
+    </label>
+    {% else %}
+    <label class="field">
+      <span>Количество</span>
+      <input type="number" name="quantity" min="1" max="100" value="1">
+    </label>
+    {% endif %}
 
     {% if mode == 'edit' %}
     <div class="field">
@@ -36,8 +59,20 @@
       {% include "_item_options.html" %}
     </div>
 
+    {% if mode == 'create' %}
+    <label class="field wide">
+      <span>Серийные номера партии (по одному в строке)</span>
+      <textarea name="serial_numbers" rows="3"
+                placeholder="Заполняйте, если создаёте несколько единиц"></textarea>
+      <span class="hint">
+        Можно оставить пустым: часть мелочи не имеет места для маркировки.
+        Номеров не может быть больше, чем единиц.
+      </span>
+    </label>
+    {% endif %}
+
     <label class="field">
-      <span>Серийный номер (необязательно)</span>
+      <span>{{ 'Серийный номер (для одной вещи)' if mode == 'create' else 'Серийный номер' }} (необязательно)</span>
       <input type="text" name="serial_number" value="{{ (item.serial_number or '') if item else '' }}">
     </label>
 

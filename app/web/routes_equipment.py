@@ -136,6 +136,7 @@ def _item_export_records(items: list, club_names: dict, category_names: dict,
         records.append({
             "id": item["id"],
             "name": item.get("name") or "",
+            "model": item.get("model") or item.get("name") or "",
             "club": club_names.get(item.get("club_id"), ""),
             "category": category_names.get(item.get("category_id"), ""),
             "storage": storage_names.get(item.get("storage_id"), ""),
@@ -216,69 +217,114 @@ async def items_page(
     club_id: Optional[int] = None,
     storage_id: Optional[int] = None,
     status: Optional[str] = None,
+    model: Optional[str] = None,
+    view: str = "groups",
     q: Optional[str] = None,
 ):
     if not is_staff(user):
         return render(request, "tourist.html", user=user)
 
+    view = "units" if view == "units" else "groups"
     token = auth.session_token(request)
     page, skip, limit = page_request(request)
     _, clubs = await bff.get("/api/clubs/", token)
     _, storages = await bff.get("/api/storages/", token)
     _, categories = await bff.get("/api/categories/", token)
-    _, item_parameters = await bff.get("/api/item-parameters/", token, limit=1000)
-    _, parameters = await bff.get("/api/parameters/", token)
-    _, values = await bff.get("/api/values/", token)
     _, covers = await bff.get("/api/item-photos/covers", token)
     _, active = await bff.get("/api/distributions/active/", token)
-    code, items = await bff.get(
-        "/api/items/", token, club_id=club_id, storage_id=storage_id, status=status,
-        q=q, skip=skip, limit=limit)
-    items = items if isinstance(items, list) else []
+
     cover_by_item = {
         row["item_id"]: row["photo_id"]
         for row in (covers if isinstance(covers, list) else [])
     }
-
-    parameter_names = {p["id"]: p["name"] for p in parameters or []}
-    value_texts = {v["id"]: v["value"] for v in values or []}
-    property_pairs = _property_pairs(
-        item_parameters or [], parameter_names, value_texts)
-    props_by_item = {
-        item_id: _property_text(pairs)
-        for item_id, pairs in property_pairs.items()
-    }
+    club_names = {c["id"]: c["name"] for c in clubs or []}
+    storage_names = {s["id"]: s["name"] for s in storages or []}
+    category_names = {c["id"]: c.get("title", "") for c in categories or []}
     overdue_by_item = {}
     for item_id, issue in active_by_item(_as_list(active)).items():
         days = overdue_days(issue)
         if days:
             overdue_by_item[item_id] = days
 
-    pager_data = pager(
-        items, page, "/app/items",
-        q=q, club_id=club_id, storage_id=storage_id, status=status,
-    )
-    export_params = {
-        "club_id": club_id, "storage_id": storage_id, "status": status, "q": q,
+    filters = {
+        "club_id": club_id, "storage_id": storage_id, "status": status,
+        "model": model, "q": q,
     }
+    export_params = dict(filters)
+    groups_view_url = with_query("/app/items", view="groups", **filters)
+    units_view_url = with_query("/app/items", view="units", **filters)
+
+    if view == "units":
+        _, item_parameters = await bff.get(
+            "/api/item-parameters/", token, limit=1000)
+        _, parameters = await bff.get("/api/parameters/", token)
+        _, values = await bff.get("/api/values/", token)
+
+        parameter_names = {p["id"]: p["name"] for p in parameters or []}
+        value_texts = {v["id"]: v["value"] for v in values or []}
+        property_pairs = _property_pairs(
+            item_parameters or [], parameter_names, value_texts)
+        props_by_item = {
+            item_id: _property_text(pairs)
+            for item_id, pairs in property_pairs.items()
+        }
+
+        code, raw_items = await bff.get(
+            "/api/items/", token, **filters, skip=skip, limit=limit)
+        items = raw_items if isinstance(raw_items, list) else []
+        pager_data = pager(items, page, "/app/items", view="units", **filters)
+
+        return render(
+            request, "items.html", user=user, active="items", view="units",
+            items=pager_data["rows"], pager=pager_data,
+            clubs=clubs or [], storages=storages or [], statuses=ITEM_STATUSES,
+            club_names=club_names, storage_names=storage_names,
+            category_names=category_names, props_by_item=props_by_item,
+            cover_by_item=cover_by_item, overdue_by_item=overdue_by_item,
+            export_csv_url=with_query(
+                "/app/items/export", format="csv", **export_params),
+            export_json_url=with_query(
+                "/app/items/export", format="json", **export_params),
+            filters=filters, q=q or "",
+            api_error=bff.error_detail(raw_items) if code >= 400 else None,
+            groups_view_url=groups_view_url, units_view_url=units_view_url,
+        )
+
+    code, raw_groups = await bff.get(
+        "/api/items/groups", token, **filters, skip=skip, limit=limit)
+    groups = raw_groups if isinstance(raw_groups, list) else []
+    pager_data = pager(groups, page, "/app/items", view="groups", **filters)
+
+    rows = []
+    for group in pager_data["rows"]:
+        units_url = with_query(
+            "/app/items", view="units",
+            club_id=group["club_id"], category_id=group["category_id"],
+            model=group["model"], status=status, storage_id=storage_id, q=q)
+        rows.append({
+            **group,
+            "club_name": club_names.get(group["club_id"], ""),
+            "category_title": category_names.get(group["category_id"], ""),
+            "photo_item_id": (group["sample_item_id"]
+                              if cover_by_item.get(group["sample_item_id"])
+                              else None),
+            "units_url": units_url,
+            "single_item_url": (f"/app/items/{group['sample_item_id']}"
+                                if group["total"] == 1 else None),
+        })
 
     return render(
-        request, "items.html", user=user, active="items",
-        items=pager_data["rows"], pager=pager_data,
+        request, "items.html", user=user, active="items", view="groups",
+        groups=rows, pager=pager_data,
         clubs=clubs or [], storages=storages or [], statuses=ITEM_STATUSES,
-        club_names={c["id"]: c["name"] for c in clubs or []},
-        storage_names={s["id"]: s["name"] for s in storages or []},
-        category_names={c["id"]: c.get("title", "") for c in categories or []},
-        props_by_item=props_by_item,
         cover_by_item=cover_by_item,
-        overdue_by_item=overdue_by_item,
         export_csv_url=with_query(
             "/app/items/export", format="csv", **export_params),
         export_json_url=with_query(
             "/app/items/export", format="json", **export_params),
-        filters={"club_id": club_id, "storage_id": storage_id, "status": status},
-        q=q or "",
-        api_error=bff.error_detail(items) if code >= 400 else None,
+        filters=filters, q=q or "",
+        api_error=bff.error_detail(raw_groups) if code >= 400 else None,
+        groups_view_url=groups_view_url, units_view_url=units_view_url,
     )
 
 
@@ -289,6 +335,7 @@ async def export_items(
     club_id: Optional[int] = None,
     storage_id: Optional[int] = None,
     status: Optional[str] = None,
+    model: Optional[str] = None,
     q: Optional[str] = None,
     format: str = "csv",
 ):
@@ -301,7 +348,7 @@ async def export_items(
 
     items = await all_pages(
         "/api/items/", token, club_id=club_id, storage_id=storage_id,
-        status=status, q=q)
+        status=status, model=model, q=q)
     clubs = await all_pages("/api/clubs/", token)
     storages = await all_pages("/api/storages/", token)
     categories = await all_pages("/api/categories/", token)
@@ -332,7 +379,7 @@ async def export_items(
 
     rows = [
         [
-            record["id"], record["name"], record["club"],
+            record["id"], record["name"], record["model"], record["club"],
             record["category"], record["storage"], record["status_label"],
             record["serial_number"], _property_text(record["properties"]),
             record["issued_to"], export_date(record["expiration_date"]),
@@ -712,6 +759,8 @@ async def create_item(
     storage_id: int = Form(...),
     status: str = Form("available"),
     serial_number: str = Form(""),
+    quantity: str = Form("1"),
+    serial_numbers: str = Form(""),
     csrf_token: str = Form(""),
     user: dict = Depends(auth.require_user),
 ):
@@ -720,21 +769,64 @@ async def create_item(
     if not is_staff(user):
         return redirect("/app/items", error="Недостаточно прав")
 
-    payload = {"name": name.strip(), "category_id": category_id,
-               "storage_id": storage_id, "status": status}
-    if serial_number.strip():
-        payload["serial_number"] = serial_number.strip()
+    base_name = name.strip()
+    if not base_name:
+        return redirect("/app/items/new", error="Введите название")
+
+    count = form_int(quantity) or 1
+    if count < 1 or count > 100:
+        return redirect("/app/items/new",
+                        error="Количество должно быть от 1 до 100")
+
+    serials = [
+        line.strip() for line in serial_numbers.replace("\r", "").split("\n")
+        if line.strip()
+    ]
+    if count > 1 and len(serials) > count:
+        return redirect(
+            "/app/items/new",
+            error="Серийных номеров больше, чем единиц в партии")
+
+    if count == 1:
+        entries = [{
+            "name": base_name,
+            "model": base_name,
+            "category_id": category_id,
+            "storage_id": storage_id,
+            "status": status,
+            "serial_number": serial_number.strip() or None,
+        }]
+    else:
+        # Keep the generated unit names inside the 100-char API limit.
+        suffix = f" №{count}"
+        prefix = base_name[:max(1, 100 - len(suffix))].rstrip()
+        entries = []
+        for index in range(1, count + 1):
+            entries.append({
+                "name": f"{prefix} №{index}",
+                "model": base_name[:100],
+                "category_id": category_id,
+                "storage_id": storage_id,
+                "status": status,
+                "serial_number": (serials[index - 1]
+                                  if index <= len(serials) else None),
+            })
 
     token = auth.session_token(request)
-    status_code, data = await bff.post("/api/items/", token, payload)
+    status_code, data = await bff.post(
+        "/api/items/batch", token, {"items": entries})
     if status_code != 201:
         return redirect("/app/items/new", error=bff.error_detail(data))
 
-    item_id = data.get("id")
-    for extra in await _parameter_payloads(request, token, category_id):
-        await bff.post("/api/item-parameters/", token, {"item_id": item_id, **extra})
+    created = data if isinstance(data, list) else []
+    for item in created:
+        item_id = item.get("id")
+        for extra in await _parameter_payloads(request, token, category_id):
+            await bff.post("/api/item-parameters/", token,
+                           {"item_id": item_id, **extra})
 
-    return redirect("/app/items", ok="item_created")
+    return redirect("/app/items",
+                    ok="items_created" if count > 1 else "item_created")
 
 
 @router.post("/app/items/{item_id}")
@@ -742,6 +834,7 @@ async def update_item(
     request: Request,
     item_id: int,
     name: str = Form(...),
+    model: str = Form(""),
     category_id: int = Form(...),
     status: str = Form("available"),
     serial_number: str = Form(""),
@@ -756,6 +849,7 @@ async def update_item(
     token = auth.session_token(request)
     payload = {
         "name": name.strip(),
+        "model": model.strip() or name.strip(),
         "category_id": category_id,
         "status": status,
         "serial_number": serial_number.strip() or None,
