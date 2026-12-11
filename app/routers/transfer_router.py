@@ -6,7 +6,9 @@ from app.database import get_db
 from app.crud.transfer_crud import transfer_crud
 from app.crud.item_crud import item_crud
 from app.crud.storage_crud import storage_crud
-from app.schemas.transfer_schema import TransferCreate, TransferResponse
+from app.schemas.transfer_schema import (
+    TransferBatchCreate, TransferCreate, TransferResponse,
+)
 from app.services import transfer_service, access_service, BusinessRuleError
 from app.dependencies import require_auth
 from app.models import Transfer, Item, User
@@ -78,6 +80,40 @@ def get_all_transfers(
     query = db.query(Transfer).join(Item, Item.id == Transfer.item_id)
     query = access_service.filter_by_clubs(query, Item.club_id, db, current_user)
     return query.order_by(Transfer.id.desc()).offset(skip).limit(limit).all()
+
+
+@router.post("/batch", response_model=List[TransferResponse], status_code=201)
+def create_transfers_batch(
+    batch: TransferBatchCreate,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Move several units of a model between two storages atomically."""
+    access_service.ensure_staff(db, current_user, batch.club_id)
+
+    for field, value in (("mover_id", batch.mover_id),
+                         ("receiver_id", batch.receiver_id)):
+        if value is not None and not access_service.is_staff_member(
+                db, value, batch.club_id):
+            raise HTTPException(
+                status_code=400,
+                detail=f"The {field.replace('_id', '')} must be a leader or storekeeper of this club",
+            )
+
+    from_storage = storage_crud.get(db, batch.from_storage_id)
+    to_storage = storage_crud.get(db, batch.to_storage_id)
+    if from_storage and from_storage.club_id != batch.club_id:
+        raise HTTPException(
+            status_code=400, detail="Source storage belongs to another club")
+    if to_storage and to_storage.club_id != batch.club_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Destination storage belongs to another club")
+
+    try:
+        return transfer_service.create_transfers_batch(db, data=batch)
+    except BusinessRuleError as e:
+        _handle_business_rule(e)
 
 
 @router.get("/{transfer_id}", response_model=TransferResponse)

@@ -180,6 +180,18 @@ def error_detail(payload: Any, fallback: str = "Не удалось выполн
                         f"Недостаточно свободных единиц модели «{match.group(1)}»: "
                         f"нужно {match.group(2)}, доступно {match.group(3)}"
                     )
+            if detail.startswith("Not enough units for model "):
+                match = re.match(
+                    r"Not enough units for model '(.+)' in the source storage "
+                    r"\(requested (\d+), available (\d+)\)",
+                    detail,
+                )
+                if match:
+                    return (
+                        f"На складе-источнике недостаточно единиц модели "
+                        f"«{match.group(1)}»: нужно {match.group(2)}, "
+                        f"доступно {match.group(3)}"
+                    )
             if detail.startswith("Too many items in one batch"):
                 return "Слишком много единиц в одной партии (максимум 100)"
             return MESSAGES.get(detail, detail)
