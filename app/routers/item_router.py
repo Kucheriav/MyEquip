@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
@@ -7,10 +9,11 @@ from typing import List, Optional
 from app.database import get_db
 from app.crud import ItemCRUD, CategoryCRUD, StorageCRUD
 from app.schemas.item_schema import (
-    ItemBatchCreate, ItemCreate, ItemGroup, ItemResponse, ItemUpdate,
+    ItemBatchCreate, ItemCreate, ItemDuplicateRequest, ItemGroup, ItemResponse,
+    ItemUpdate,
 )
 from app.dependencies import require_auth
-from app.models import Item, ItemPhoto, User
+from app.models import Item, ItemParameterValue, ItemPhoto, User
 from app.services import access_service, photo_service
 
 router = APIRouter(prefix="/api/items", tags=["items"], dependencies=[Depends(require_auth)])
@@ -67,6 +70,54 @@ def _clean_item_data(item: ItemCreate) -> dict:
 
     data["serial_number"] = (data.get("serial_number") or "").strip() or None
     return data
+
+
+_NUMBERED_NAME = re.compile(r"^(?P<prefix>.*?№\s*)(?P<number>\d+)$")
+
+
+def _next_copy_names(db: Session, source: Item, quantity: int) -> list[str]:
+    """Names for the copies.
+
+    If the units of this model are numbered («Палатка №1», «№2»), the
+    copies continue the series; otherwise they get a «(копия)» suffix.
+    The model itself is kept, so the copies stay in the same group row.
+    """
+    group_name = func.coalesce(Item.model, Item.name)
+    existing_names = [
+        row[0] for row in db.query(Item.name).filter(
+            Item.club_id == source.club_id,
+            group_name == (source.model or source.name),
+        ).all()
+    ]
+
+    numbers = []
+    for name in existing_names:
+        match = _NUMBERED_NAME.match(name)
+        if match:
+            numbers.append(int(match.group("number")))
+
+    source_match = _NUMBERED_NAME.match(source.name)
+    if source_match:
+        prefix = source_match.group("prefix")
+        start = (max(numbers) if numbers else 0) + 1
+        names = []
+        for index in range(quantity):
+            number = str(start + index)
+            safe_prefix = prefix[:MAX_NAME_LENGTH - len(number)]
+            names.append(f"{safe_prefix}{number}")
+        return names
+
+    taken = set(existing_names)
+    names = []
+    index = 1
+    while len(names) < quantity:
+        suffix = " (копия)" if index == 1 else f" (копия {index})"
+        candidate = (source.name + suffix)[:MAX_NAME_LENGTH].rstrip()
+        if candidate not in taken:
+            names.append(candidate)
+            taken.add(candidate)
+        index += 1
+    return names
 
 
 def _visible_items_query(
@@ -183,6 +234,102 @@ def create_items_batch(
     for db_item in prepared:
         db.refresh(db_item)
     return prepared
+
+
+@router.post("/{item_id}/duplicate", response_model=List[ItemResponse], status_code=201)
+def duplicate_item(
+    item_id: int,
+    payload: ItemDuplicateRequest,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Create identical copies of an item (staff of the club).
+
+    Properties and photos are copied, the serial number is cleared (it is
+    unique) and the copy is always available: it has no issue history of
+    its own.
+    """
+    source = _get_visible_item(db, current_user, item_id)
+    access_service.ensure_staff(db, current_user, source.club_id)
+    if payload.quantity < 1 or payload.quantity > MAX_BATCH_ITEMS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Quantity must be between 1 and {MAX_BATCH_ITEMS}",
+        )
+
+    names = _next_copy_names(db, source, payload.quantity)
+    parameter_values = (
+        db.query(ItemParameterValue)
+        .filter(ItemParameterValue.item_id == source.id)
+        .all()
+    )
+
+    photos = []
+    source_photos = (
+        db.query(ItemPhoto)
+        .filter(ItemPhoto.item_id == source.id)
+        .order_by(ItemPhoto.id)
+        .all()
+    )
+    for photo in source_photos:
+        try:
+            data = photo_service.photo_path(photo.file_path).read_bytes()
+        except OSError:
+            continue
+        detected = photo_service.detect_image(data)
+        if detected is None:
+            continue
+        extension, content_type = detected
+        photos.append((photo, data, extension, content_type))
+
+    created: list[Item] = []
+    written_paths: list[str] = []
+    try:
+        for name in names:
+            copy = Item(
+                name=name,
+                model=source.model,
+                category_id=source.category_id,
+                storage_id=source.storage_id,
+                club_id=source.club_id,
+                status="available",
+                serial_number=None,
+            )
+            db.add(copy)
+            db.flush()
+
+            for value in parameter_values:
+                db.add(ItemParameterValue(
+                    item_id=copy.id,
+                    parameter_id=value.parameter_id,
+                    value_id=value.value_id,
+                    custom_value=value.custom_value,
+                ))
+
+            for photo, data, extension, content_type in photos:
+                relative_path = photo_service.save_photo(
+                    copy.id, data, extension)
+                written_paths.append(relative_path)
+                db.add(ItemPhoto(
+                    item_id=copy.id,
+                    file_path=relative_path,
+                    original_name=photo.original_name,
+                    content_type=content_type,
+                    size=len(data),
+                    uploaded_by=getattr(current_user, "id", None),
+                ))
+
+            created.append(copy)
+        db.commit()
+    except Exception:
+        db.rollback()
+        # The files were written before the commit; do not leave orphans.
+        photo_service.unlink(written_paths)
+        raise
+
+    for copy in created:
+        db.refresh(copy)
+    return created
 
 
 @router.get("/groups", response_model=List[ItemGroup])

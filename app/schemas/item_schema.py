@@ -41,6 +41,12 @@ class ItemBatchCreate(BaseModel):
     items: List[ItemCreate]
 
 
+class ItemDuplicateRequest(BaseModel):
+    """How many copies of one item to create at once."""
+
+    quantity: int = 1
+
+
 class ItemGroup(BaseModel):
     """One row of the grouped equipment list."""
 
