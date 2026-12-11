@@ -92,7 +92,7 @@
         </thead>
         <tbody>
           {% for group in groups %}
-          <tr>
+          <tr class="{{ 'overdue' if group.overdue_days }}">
             <td class="col-name">
               <div class="name-cell">
                 {% if group.photo_item_id %}
@@ -102,7 +102,12 @@
                 {% else %}
                 <span class="thumb placeholder" aria-hidden="true"></span>
                 {% endif %}
-                <a href="{{ group.single_item_url or group.units_url }}">{{ group.model }}</a>
+                <div>
+                  <a href="{{ group.single_item_url or group.units_url }}">{{ group.model }}</a>
+                  {% if group.overdue_days %}
+                  <div><span class="badge overdue">{{ overdue_label }} · {{ group.overdue_days }} дн.</span></div>
+                  {% endif %}
+                </div>
               </div>
             </td>
             <td>{{ group.club_name or '—' }}</td>

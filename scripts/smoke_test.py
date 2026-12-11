@@ -678,6 +678,169 @@ check(
     400,
 )
 
+# ============ 10b. Models, batches and grouped issue/return ============
+carabiner_model = f"Карабин-{stamp}"
+lantern_model = f"Фонарь-{stamp}"
+batch_units = [
+    {
+        "name": f"{carabiner_model} №{index}", "model": carabiner_model,
+        "category_id": category_id, "storage_id": storage_id,
+        "status": "available",
+        "serial_number": f"{carabiner_model}-SN-{index}",
+    }
+    for index in range(1, 4)
+] + [
+    {
+        "name": f"{lantern_model} №{index}", "model": lantern_model,
+        "category_id": category_id, "storage_id": storage_id,
+        "status": "available",
+    }
+    for index in range(1, 3)
+]
+batch = check(
+    "create a two-model batch in one transaction",
+    requests.post(f"{BASE_URL}/items/batch", headers=auth,
+                  json={"items": batch_units}),
+    201,
+)
+expect("the batch returns every created unit",
+       batch and len(batch) == 5
+       and all(row["model"] in (carabiner_model, lantern_model)
+               for row in batch), batch)
+
+groups = requests.get(
+    f"{BASE_URL}/items/groups", headers=auth,
+    params={"club_id": club_id, "q": carabiner_model}).json()
+group = next(
+    (row for row in groups
+     if row["model"] == carabiner_model and row["club_id"] == club_id), None)
+expect("the grouped list folds the batch into one model row",
+       group and group["total"] == 3 and group["available"] == 3, group)
+
+lanterns_before = requests.get(
+    f"{BASE_URL}/items/", headers=auth,
+    params={"model": lantern_model}).json()
+duplicate_serial = requests.post(f"{BASE_URL}/items/batch", headers=auth, json={
+    "items": [
+        {**batch_units[0], "name": "Дубль"},
+        {**batch_units[4], "name": "Ещё один",
+         "serial_number": f"{lantern_model}-SN-dup"},
+    ],
+})
+expect("a duplicate serial rolls the whole batch back",
+       duplicate_serial.status_code == 400
+       and len(requests.get(f"{BASE_URL}/items/", headers=auth,
+                            params={"model": lantern_model}).json())
+       == len(lanterns_before), duplicate_serial.status_code)
+
+batch_issue = check(
+    "issue two models in one atomic batch",
+    requests.post(f"{BASE_URL}/distributions/batch", headers=auth, json={
+        "club_id": club_id, "giver_id": leader_id, "getter_id": user2_id,
+        "date": today.isoformat(),
+        "expiration_date": (today + timedelta(days=7)).isoformat(),
+        "comment": "партия",
+        "lines": [
+            {"category_id": category_id, "model": carabiner_model,
+             "quantity": 2},
+            {"category_id": category_id, "model": lantern_model,
+             "quantity": 1},
+        ],
+    }),
+    201,
+)
+batch_distribution_ids = [row["id"] for row in batch_issue or []]
+expect("a two-line issue creates three distributions",
+       len(batch_distribution_ids) == 3, batch_issue)
+
+carabiners = requests.get(
+    f"{BASE_URL}/items/", headers=auth,
+    params={"model": carabiner_model}).json()
+lanterns = requests.get(
+    f"{BASE_URL}/items/", headers=auth,
+    params={"model": lantern_model}).json()
+expect("only the requested units become 'issued'",
+       sum(1 for row in carabiners if row["status"] == "issued") == 2
+       and sum(1 for row in carabiners if row["status"] == "available") == 1
+       and sum(1 for row in lanterns if row["status"] == "issued") == 1,
+       {"carabiners": [r["status"] for r in carabiners],
+        "lanterns": [r["status"] for r in lanterns]})
+
+active = requests.get(f"{BASE_URL}/distributions/active/", headers=auth).json()
+active_ids = {row["id"] for row in active}
+expect("all batch distributions are active",
+       len(active_ids & set(batch_distribution_ids)) == 3, active)
+
+check(
+    "an over-sized batch line is rejected without side effects",
+    requests.post(f"{BASE_URL}/distributions/batch", headers=auth, json={
+        "club_id": club_id, "giver_id": leader_id, "getter_id": user2_id,
+        "date": today.isoformat(),
+        "lines": [{"category_id": category_id, "model": lantern_model,
+                   "quantity": 99}],
+    }),
+    400,
+)
+# Two of the three carabiners are issued, so a batch of three cannot
+# move: the services only pick available units and roll the whole line
+# back when there are fewer of them than requested.
+check(
+    "issued units are not moved by a batch transfer",
+    requests.post(f"{BASE_URL}/transfers/batch", headers=auth, json={
+        "club_id": club_id, "from_storage_id": storage_id,
+        "to_storage_id": storage2_id, "date": today.isoformat(),
+        "mover_id": leader_id,
+        "lines": [{"category_id": category_id, "model": carabiner_model,
+                   "quantity": 3}],
+    }),
+    400,
+)
+carabiners_after_failed_move = requests.get(
+    f"{BASE_URL}/items/", headers=auth,
+    params={"model": carabiner_model}).json()
+expect("a rejected batch transfer moves nothing",
+       all(row["storage_id"] == storage_id
+           for row in carabiners_after_failed_move),
+       [row["storage_id"] for row in carabiners_after_failed_move])
+
+returned_batch = check(
+    "accept the whole batch at once",
+    requests.post(f"{BASE_URL}/distributions/return-batch", headers=auth, json={
+        "distribution_ids": batch_distribution_ids,
+        "accepter_id": sk_id, "accepting_date": today.isoformat(),
+    }),
+    200,
+)
+expect("every batch distribution is returned",
+       returned_batch and len(returned_batch) == 3
+       and all(row["status"] == "returned" for row in returned_batch),
+       returned_batch)
+check(
+    "a repeated batch acceptance is rejected",
+    requests.post(f"{BASE_URL}/distributions/return-batch", headers=auth,
+                  json={"distribution_ids": batch_distribution_ids,
+                        "accepter_id": sk_id}),
+    400,
+)
+
+batch_transfer = check(
+    "move one unit of the model in a batch transfer",
+    requests.post(f"{BASE_URL}/transfers/batch", headers=auth, json={
+        "club_id": club_id, "from_storage_id": storage_id,
+        "to_storage_id": storage2_id, "date": today.isoformat(),
+        "mover_id": leader_id,
+        "lines": [{"category_id": category_id, "model": carabiner_model,
+                   "quantity": 1}],
+    }),
+    201,
+)
+moved_item_id = batch_transfer[0]["item_id"] if batch_transfer else None
+moved_item = requests.get(
+    f"{BASE_URL}/items/{moved_item_id}", headers=auth).json()
+expect("the batch transfer moves exactly one unit to the destination",
+       moved_item and moved_item["storage_id"] == storage2_id,
+       f"storage_id={moved_item and moved_item['storage_id']}")
+
 # ============ 11. Breakdown (storekeeper) ============
 breakdown = check(
     "storekeeper reports a breakdown",

@@ -406,6 +406,7 @@ async def items_page(
                               if cover_by_item.get(group["sample_item_id"])
                               else None),
             "units_url": units_url,
+            "overdue_days": overdue_by_item.get(group["sample_item_id"], 0),
             "single_item_url": (f"/app/items/{group['sample_item_id']}"
                                 if group["total"] == 1 else None),
         })

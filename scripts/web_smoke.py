@@ -15,6 +15,7 @@ import os
 import base64
 import csv
 import io
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -131,7 +132,7 @@ def main():
 
     csrf = browser.cookies.get("myequip_csrf")
 
-    items_page = browser.get(f"{BASE_URL}/app/items")
+    items_page = browser.get(f"{BASE_URL}/app/items", params={"view": "units"})
     expect("items page renders", items_page, 200)
     check("items page lists the item", "Веб-рюкзак" in items_page.text)
     check("items page shows a Russian status", "Доступен" in items_page.text)
@@ -139,7 +140,8 @@ def main():
           "Лидер Веб" in items_page.text and "Руководитель" in items_page.text)
     check("static assets are served", browser.get(f"{BASE_URL}/static/app.css").status_code == 200)
 
-    filtered = browser.get(f"{BASE_URL}/app/items", params={"status": "maintenance"})
+    filtered = browser.get(
+        f"{BASE_URL}/app/items", params={"view": "units", "status": "maintenance"})
     check("status filter is applied", filtered.status_code == 200 and "Веб-рюкзак" not in filtered.text)
 
     # ---------- 3. Issue through the web form ----------
@@ -696,7 +698,7 @@ def main():
     check("the properties page shows the item usage",
           "Используется у вещей: 1" in used_page.text, used_page.text[:800])
 
-    list_page = browser.get(f"{BASE_URL}/app/items")
+    list_page = browser.get(f"{BASE_URL}/app/items", params={"view": "units"})
     check("the items list shows the property in Russian",
           new_item_name in list_page.text and "Состояние — новое" in list_page.text)
 
@@ -895,6 +897,139 @@ def main():
           and any(row["id"] == active_issue["id"] and row["overdue_days"] == 3
                   and row["getter_phone"] for row in active_data["distributions"]),
           active_data)
+
+    # ---------- 9d. Batches, models and grouped acceptance ----------
+    batch_model = f"Веб-карабин-{STAMP}"
+    batch_created = browser.post(
+        f"{BASE_URL}/app/items", allow_redirects=False, data={
+            "name": batch_model,
+            "quantity": "3",
+            "serial_numbers": f"B-{STAMP}-1\nB-{STAMP}-2",
+            "category_id": category["id"],
+            "storage_id": storage1["id"],
+            "status": "available",
+            "serial_number": "",
+            "csrf_token": csrf,
+        })
+    check("a batch of units is created through the web form",
+          batch_created.status_code == 303
+          and "ok=items_created" in batch_created.headers.get("location", ""),
+          f"{batch_created.status_code} {batch_created.headers.get('location')}")
+
+    batch_units = api.get(
+        f"{BASE_URL}/api/items/", headers=auth,
+        params={"model": batch_model}).json()
+    check("the batch has three separately named units",
+          len(batch_units) == 3
+          and all(unit["model"] == batch_model for unit in batch_units)
+          and any(unit["name"].endswith("№3") for unit in batch_units),
+          batch_units)
+
+    batch_groups = api.get(
+        f"{BASE_URL}/api/items/groups", headers=auth,
+        params={"club_id": club_id, "q": batch_model}).json()
+    batch_group = next(
+        (row for row in batch_groups if row["model"] == batch_model), None)
+    check("the API groups the batch by model with counters",
+          batch_group and batch_group["total"] == 3
+          and batch_group["available"] == 3, batch_group)
+
+    groups_page = browser.get(
+        f"{BASE_URL}/app/items", params={"view": "groups", "q": batch_model})
+    check("the grouped list shows the model and its units",
+          batch_model in groups_page.text and "3" in groups_page.text
+          and "Экземпляры" in groups_page.text, groups_page.text[:300])
+
+    units_page = browser.get(
+        f"{BASE_URL}/app/items", params={"view": "units", "model": batch_model})
+    check("the unit view lists individual names",
+          "№1" in units_page.text and "№3" in units_page.text)
+
+    batch_export = browser.get(
+        f"{BASE_URL}/app/items/export",
+        params={"format": "csv", "model": batch_model})
+    check("the equipment export has a model column",
+          "Модель" in batch_export.text
+          and batch_model in batch_export.text, batch_export.text[:300])
+
+    batch_issue = browser.post(
+        f"{BASE_URL}/app/distributions", allow_redirects=False, data={
+            "group": f"{club_id}:{category['id']}:{batch_model}",
+            "quantity": "2",
+            "getter_id": tourist_id,
+            "expiration_date": (date.today() + timedelta(days=5)).isoformat(),
+            "comment": "веб-партия",
+            "csrf_token": csrf,
+        })
+    check("two units are issued by model through the web form",
+          batch_issue.status_code == 303
+          and "ok=issued" in batch_issue.headers.get("location", ""),
+          f"{batch_issue.status_code} {batch_issue.headers.get('location')}")
+
+    active_page = browser.get(
+        f"{BASE_URL}/app/distributions", params={"view": "active"})
+    check("the active page groups by recipient and model",
+          batch_model in active_page.text
+          and "Принять отмеченные" in active_page.text)
+    batch_checkbox = re.search(
+        r'name="distribution_ids"\s+value="([^"]+)"[\s\S]{0,300}?'
+        + re.escape(batch_model), active_page.text)
+    batch_ids = batch_checkbox.group(1) if batch_checkbox else ""
+    check("the grouped row carries both distribution ids",
+          len(batch_ids.split(",")) == 2, batch_ids)
+
+    batch_accept = browser.post(
+        f"{BASE_URL}/app/distributions/accept-batch",
+        allow_redirects=False, data={
+            "distribution_ids": batch_ids,
+            "accepting_date": date.today().isoformat(),
+            "view": "active",
+            "csrf_token": csrf,
+        })
+    check("the checked group is accepted in one action",
+          batch_accept.status_code == 303
+          and "ok=accepted_batch" in batch_accept.headers.get("location", ""),
+          f"{batch_accept.status_code} {batch_accept.headers.get('location')}")
+    accepted_batch = [
+        api.get(f"{BASE_URL}/api/distributions/{distribution_id}",
+                headers=auth).json()
+        for distribution_id in batch_ids.split(",") if distribution_id
+    ]
+    check("both grouped distributions are returned",
+          len(accepted_batch) == 2
+          and all(row["status"] == "returned" for row in accepted_batch),
+          accepted_batch)
+
+    transfers_page = browser.get(f"{BASE_URL}/app/transfers")
+    check("the transfers page offers a batch form",
+          "Переместить партией" in transfers_page.text)
+    batch_group_value = re.search(
+        r'<option value="([^"]+)"[^>]*>\s*' + re.escape(batch_model),
+        (re.search(r'<select name="group".*?</select>',
+                   transfers_page.text, re.S) or [""])[0])
+    batch_moved = browser.post(
+        f"{BASE_URL}/app/transfers/batch", allow_redirects=False, data={
+            "group": batch_group_value.group(1) if batch_group_value else "",
+            "to_storage_id": storage2["id"],
+            "quantity": "1",
+            "comment": "веб-перемещение партии",
+            "csrf_token": csrf,
+        })
+    check("a model batch is moved through the web form",
+          batch_moved.status_code == 303
+          and "ok=transferred" in batch_moved.headers.get("location", ""),
+          f"{batch_moved.status_code} {batch_moved.headers.get('location')}")
+    moved_units = [
+        unit for unit in api.get(
+            f"{BASE_URL}/api/items/", headers=auth,
+            params={"model": batch_model}).json()
+        if unit["storage_id"] == storage2["id"]
+    ]
+    check("exactly one unit of the batch changed storage",
+          len(moved_units) == 1, moved_units)
+    transfer_history = browser.get(f"{BASE_URL}/app/transfers")
+    check("the movement history shows the model",
+          batch_model in transfer_history.text and "Модель" in transfer_history.text)
 
     # ---------- 10. Search and pagination ----------
     search_hit = browser.get(f"{BASE_URL}/app/items", params={"q": f"SN-{STAMP}"})
