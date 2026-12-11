@@ -4,6 +4,7 @@ from typing import Optional
 
 class ItemBase(BaseModel):
     name: str
+    model: Optional[str] = None
     category_id: int
     storage_id: int
     status: str = 'available'
@@ -20,6 +21,7 @@ class ItemUpdate(BaseModel):
     equipment moves between storages only through a Transfer record, so the
     movement history stays complete."""
     name: Optional[str] = None
+    model: Optional[str] = None
     category_id: Optional[int] = None
     status: Optional[str] = None
     serial_number: Optional[str] = None

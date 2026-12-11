@@ -51,7 +51,11 @@ def create_item(
     club_id = _resolve_item_club(db, item.category_id, item.storage_id)
     access_service.ensure_staff(db, current_user, club_id)
 
-    db_item = Item(club_id=club_id, **item.model_dump())
+    data = item.model_dump()
+    # A missing model falls back to the name: every item belongs to a
+    # group, even when the client does not know about models yet.
+    data["model"] = (data.get("model") or data["name"]).strip()
+    db_item = Item(club_id=club_id, **data)
     db.add(db_item)
     db.commit()
     db.refresh(db_item)
@@ -76,6 +80,7 @@ def get_all_items(
     club_id: Optional[int] = None,
     category_id: Optional[int] = None,
     status: Optional[str] = None,
+    model: Optional[str] = None,
     q: Optional[str] = None,
     current_user: User | None = Depends(require_auth),
     db: Session = Depends(get_db),
@@ -101,10 +106,16 @@ def get_all_items(
         query = query.filter(Item.category_id == category_id)
     if status:
         query = query.filter(Item.status == status)
+    if model:
+        query = query.filter(Item.model == model)
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         query = query.filter(
-            or_(Item.name.ilike(pattern), Item.serial_number.ilike(pattern))
+            or_(
+                Item.name.ilike(pattern),
+                Item.serial_number.ilike(pattern),
+                Item.model.ilike(pattern),
+            )
         )
 
     return query.order_by(Item.id).offset(skip).limit(limit).all()
@@ -125,6 +136,10 @@ def update_item(
         club_id = _resolve_item_club(db, data["category_id"], db_item.storage_id)
         if club_id != db_item.club_id:
             raise HTTPException(status_code=400, detail="An item cannot change its club")
+    if "model" in data:
+        # An empty model is not a group; fall back to the unit name.
+        data["model"] = (data["model"] or db_item.name).strip()
+        item_update = item_update.model_copy(update={"model": data["model"]})
 
     return item_crud.update(db, db_obj=db_item, obj_in=item_update)
 
