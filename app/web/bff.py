@@ -10,6 +10,7 @@ hop: the call is dispatched inside the running app.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 import httpx
@@ -107,6 +108,12 @@ MESSAGES = {
     "Only leaders can perform this action": "Это может сделать только руководитель",
     "Item is not available for issue": "Вещь недоступна для выдачи",
     "Distribution is already returned": "Эта выдача уже принята",
+    "Distribution not found": "Выдача не найдена",
+    "Batch must not be empty": "Партия не может быть пустой",
+    "Batch must contain at least one item": "В партии должна быть хотя бы одна вещь",
+    "Item model is required": "Укажите модель снаряжения",
+    "Quantity must be at least 1": "Количество должно быть положительным",
+    "No distributions selected": "Не выбрано ни одной выдачи",
     "The getter is not a member of this club": "Получатель не состоит в клубе вещи",
     "The giver must be a leader or storekeeper of this club":
         "Выдающий должен быть руководителем или завхозом клуба",
@@ -162,6 +169,19 @@ def error_detail(payload: Any, fallback: str = "Не удалось выполн
     if isinstance(payload, dict):
         detail = payload.get("detail")
         if isinstance(detail, str):
+            if detail.startswith("Not enough available units for model "):
+                match = re.match(
+                    r"Not enough available units for model '(.+)' "
+                    r"\(requested (\d+), available (\d+)\)",
+                    detail,
+                )
+                if match:
+                    return (
+                        f"Недостаточно свободных единиц модели «{match.group(1)}»: "
+                        f"нужно {match.group(2)}, доступно {match.group(3)}"
+                    )
+            if detail.startswith("Too many items in one batch"):
+                return "Слишком много единиц в одной партии (максимум 100)"
             return MESSAGES.get(detail, detail)
         if isinstance(detail, list) and detail:
             first = detail[0]

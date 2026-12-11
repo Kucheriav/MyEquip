@@ -209,6 +209,9 @@ details.accept form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end
 details.accept input, details.accept select { min-width: 120px; padding: 6px 8px; }
 details.accept button { padding: 6px 12px; }
 
+.unit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.unit-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+
 .issue-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; align-items: end; }
 .issue-form .wide { grid-column: 1 / -1; }
 .issue-form button { justify-self: start; }
