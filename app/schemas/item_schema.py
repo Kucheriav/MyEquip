@@ -1,9 +1,10 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import List, Optional
 
 
 class ItemBase(BaseModel):
     name: str
+    model: Optional[str] = None
     category_id: int
     storage_id: int
     status: str = 'available'
@@ -20,6 +21,7 @@ class ItemUpdate(BaseModel):
     equipment moves between storages only through a Transfer record, so the
     movement history stays complete."""
     name: Optional[str] = None
+    model: Optional[str] = None
     category_id: Optional[int] = None
     status: Optional[str] = None
     serial_number: Optional[str] = None
@@ -31,3 +33,23 @@ class ItemResponse(ItemBase):
 
     class Config:
         from_attributes = True
+
+
+class ItemBatchCreate(BaseModel):
+    """Several identical units created in one transaction."""
+
+    items: List[ItemCreate]
+
+
+class ItemGroup(BaseModel):
+    """One row of the grouped equipment list."""
+
+    club_id: int
+    category_id: int
+    model: str
+    total: int
+    available: int
+    issued: int
+    maintenance: int
+    lost: int
+    sample_item_id: int

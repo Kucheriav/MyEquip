@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 from datetime import date
-from typing import Optional
+from typing import List, Optional
 
 
 class DistributionBase(BaseModel):
@@ -15,6 +15,36 @@ class DistributionBase(BaseModel):
 
 class DistributionCreate(DistributionBase):
     pass
+
+
+class DistributionBatchLine(BaseModel):
+    """One model of a multi-line issue, e.g. 5 carabiners and 2 tents."""
+
+    category_id: int
+    model: str
+    quantity: int
+
+
+class DistributionBatchCreate(BaseModel):
+    """Issue several units by model in one atomic transaction."""
+
+    club_id: int
+    giver_id: int
+    getter_id: int
+    date: date
+    expiration_date: Optional[date] = None
+    comment: Optional[str] = None
+    lines: List[DistributionBatchLine]
+
+
+class DistributionBatchReturn(BaseModel):
+    """Accept several issues back at once (grouped row in the web UI)."""
+
+    distribution_ids: List[int]
+    accepter_id: Optional[int] = None
+    accepting_date: Optional[date] = None
+    comment: Optional[str] = None
+    storage_id: Optional[int] = None
 
 
 class DistributionUpdate(BaseModel):

@@ -46,6 +46,56 @@
 </div>
 
 <div class="card">
+  <h2>Переместить партией</h2>
+  <p class="hint">
+    Выберите модель и склад-источник: все единицы партии переедут одной
+    операцией, но в истории останется отдельная запись на каждую.
+  </p>
+
+  {% if transfer_groups %}
+  <form method="post" action="/app/transfers/batch" class="issue-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label class="field">
+      <span>Модель и склад</span>
+      <select name="group"
+              hx-get="/app/transfers/batch-targets"
+              hx-target="#batch-target"
+              hx-swap="innerHTML"
+              hx-trigger="change">
+        {% for group in transfer_groups %}
+        <option value="{{ group.key }}" {{ 'selected' if selected_group and group.key == selected_group.key }}>
+          {{ group.model }} — {{ group.available }} шт. · {{ group.storage_name }}{% if group.club_name %} ({{ group.club_name }}){% endif %}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="field">
+      <span>Количество</span>
+      <input type="number" name="quantity" min="1" max="100" value="1">
+      <span class="hint">Не больше, чем лежит на складе-источнике.</span>
+    </label>
+
+    <div id="batch-target" class="grid" style="flex:1 0 100%">
+      {% with targets=batch_targets, from_name=(selected_group.storage_name if selected_group else '') %}
+      {% include "_transfer_targets.html" %}
+      {% endwith %}
+    </div>
+
+    <label class="field wide">
+      <span>Комментарий (необязательно)</span>
+      <input type="text" name="comment" placeholder="Например: переезд на склад клуба">
+    </label>
+
+    <button type="submit">Переместить партию</button>
+  </form>
+  {% else %}
+  <p class="empty">Нет доступного снаряжения для перемещения.</p>
+  {% endif %}
+</div>
+
+<div class="card">
   <h2>История перемещений</h2>
   {% if rows %}
   <div class="scroll">
@@ -54,6 +104,7 @@
         <tr>
           <th>ID</th>
           <th class="col-name">Предмет</th>
+          <th>Модель</th>
           <th>Откуда</th>
           <th>Куда</th>
           <th>Дата</th>
@@ -67,6 +118,7 @@
         <tr>
           <td>{{ row.id }}</td>
           <td class="col-name">{{ row.item_name }}</td>
+          <td>{{ row.item_model or '—' }}</td>
           <td>{{ row.from_name or '—' }}</td>
           <td>{{ row.to_name or '—' }}</td>
           <td>{{ row.date }}</td>

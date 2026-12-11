@@ -1,11 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_
+from sqlalchemy import case, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from app.database import get_db
 from app.crud import ItemCRUD, CategoryCRUD, StorageCRUD
-from app.schemas.item_schema import ItemCreate, ItemUpdate, ItemResponse
+from app.schemas.item_schema import (
+    ItemBatchCreate, ItemCreate, ItemGroup, ItemResponse, ItemUpdate,
+)
 from app.dependencies import require_auth
 from app.models import Item, ItemPhoto, User
 from app.services import access_service, photo_service
@@ -14,6 +17,10 @@ router = APIRouter(prefix="/api/items", tags=["items"], dependencies=[Depends(re
 item_crud = ItemCRUD()
 category_crud = CategoryCRUD()
 storage_crud = StorageCRUD()
+
+# One batch should stay a deliberate action, not an accidental 10k rows.
+MAX_BATCH_ITEMS = 100
+MAX_NAME_LENGTH = 100
 
 
 def _resolve_item_club(db: Session, category_id: int, storage_id: int) -> int:
@@ -41,6 +48,74 @@ def _get_visible_item(db: Session, current_user: User | None, item_id: int) -> I
     return item
 
 
+def _clean_item_data(item: ItemCreate) -> dict:
+    """Trim and validate one unit's fields; a missing model means the name."""
+    data = item.model_dump()
+    data["name"] = (data.get("name") or "").strip()
+    if not data["name"]:
+        raise HTTPException(status_code=400, detail="Item name is required")
+    if len(data["name"]) > MAX_NAME_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Item name is too long (max {MAX_NAME_LENGTH})")
+
+    data["model"] = (data.get("model") or data["name"]).strip()
+    if len(data["model"]) > MAX_NAME_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Item model is too long (max {MAX_NAME_LENGTH})")
+
+    data["serial_number"] = (data.get("serial_number") or "").strip() or None
+    return data
+
+
+def _visible_items_query(
+    db: Session,
+    current_user: User | None,
+    *,
+    storage_id: Optional[int] = None,
+    club_id: Optional[int] = None,
+    category_id: Optional[int] = None,
+    status: Optional[str] = None,
+    model: Optional[str] = None,
+    q: Optional[str] = None,
+):
+    """Items of the user's staff clubs, narrowed by the list filters."""
+    query = db.query(Item)
+
+    if not access_service.auth_disabled():
+        club_ids = access_service.staff_club_ids(db, current_user)
+        if club_id is not None:
+            if club_id not in club_ids:
+                raise HTTPException(
+                    status_code=403, detail="Access denied: club is not yours")
+            club_ids = {club_id}
+        if not club_ids:
+            return None
+        query = query.filter(Item.club_id.in_(club_ids))
+
+    if storage_id:
+        query = query.filter(Item.storage_id == storage_id)
+    if club_id:
+        query = query.filter(Item.club_id == club_id)
+    if category_id:
+        query = query.filter(Item.category_id == category_id)
+    if status:
+        query = query.filter(Item.status == status)
+    if model:
+        query = query.filter(func.coalesce(Item.model, Item.name) == model)
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                Item.name.ilike(pattern),
+                Item.serial_number.ilike(pattern),
+                Item.model.ilike(pattern),
+            )
+        )
+    return query
+
+
 @router.post("/", response_model=ItemResponse, status_code=201)
 def create_item(
     item: ItemCreate,
@@ -51,11 +126,122 @@ def create_item(
     club_id = _resolve_item_club(db, item.category_id, item.storage_id)
     access_service.ensure_staff(db, current_user, club_id)
 
-    db_item = Item(club_id=club_id, **item.model_dump())
+    db_item = Item(club_id=club_id, **_clean_item_data(item))
     db.add(db_item)
     db.commit()
     db.refresh(db_item)
     return db_item
+
+
+@router.post("/batch", response_model=List[ItemResponse], status_code=201)
+def create_items_batch(
+    batch: ItemBatchCreate,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Create several identical units in one transaction.
+
+    The web form uses this for a batch of carabiners: either every unit is
+    created or nothing is. Access is checked for every item's club before
+    the first row is added.
+    """
+    if not batch.items:
+        raise HTTPException(status_code=400, detail="Batch must not be empty")
+    if len(batch.items) > MAX_BATCH_ITEMS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many items in one batch (max {MAX_BATCH_ITEMS})")
+
+    prepared: list[Item] = []
+    for item in batch.items:
+        data = _clean_item_data(item)
+        club_id = _resolve_item_club(db, data["category_id"], data["storage_id"])
+        access_service.ensure_staff(db, current_user, club_id)
+        prepared.append(Item(club_id=club_id, **data))
+
+    serials = [item.serial_number for item in prepared if item.serial_number]
+    if len(serials) != len(set(serials)):
+        raise HTTPException(
+            status_code=400, detail="Duplicate serial numbers in the batch")
+    if serials:
+        existing = db.query(Item.serial_number).filter(
+            Item.serial_number.in_(serials)).first()
+        if existing is not None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Serial number already in use: {existing[0]}")
+
+    db.add_all(prepared)
+    try:
+        db.commit()
+    except IntegrityError:
+        # Covers a race with another request that took the same serial
+        # between our check and the commit.
+        db.rollback()
+        raise HTTPException(
+            status_code=400, detail="Serial number already in use")
+    for db_item in prepared:
+        db.refresh(db_item)
+    return prepared
+
+
+@router.get("/groups", response_model=List[ItemGroup])
+def get_item_groups(
+    skip: int = 0,
+    limit: int = 100,
+    storage_id: Optional[int] = None,
+    club_id: Optional[int] = None,
+    category_id: Optional[int] = None,
+    status: Optional[str] = None,
+    model: Optional[str] = None,
+    q: Optional[str] = None,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Equipment grouped by model, with per-status counters.
+
+    Grouping happens in SQL so pagination and counts stay correct even
+    when one model has more units than a page.
+    """
+    query = _visible_items_query(
+        db, current_user, storage_id=storage_id, club_id=club_id,
+        category_id=category_id, status=status, model=model, q=q)
+    if query is None:
+        return []
+
+    model_col = func.coalesce(Item.model, Item.name)
+    rows = (
+        query.with_entities(
+            Item.club_id,
+            Item.category_id,
+            model_col.label("model"),
+            func.count(Item.id).label("total"),
+            func.sum(case((Item.status == "available", 1), else_=0)).label("available"),
+            func.sum(case((Item.status == "issued", 1), else_=0)).label("issued"),
+            func.sum(case((Item.status == "maintenance", 1), else_=0)).label("maintenance"),
+            func.sum(case((Item.status == "lost", 1), else_=0)).label("lost"),
+            func.min(Item.id).label("sample_item_id"),
+        )
+        .group_by(Item.club_id, Item.category_id, model_col)
+        .order_by(model_col, Item.club_id, Item.category_id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "club_id": row.club_id,
+            "category_id": row.category_id,
+            "model": row.model,
+            "total": int(row.total),
+            "available": int(row.available or 0),
+            "issued": int(row.issued or 0),
+            "maintenance": int(row.maintenance or 0),
+            "lost": int(row.lost or 0),
+            "sample_item_id": row.sample_item_id,
+        }
+        for row in rows
+    ]
 
 
 @router.get("/{item_id}", response_model=ItemResponse)
@@ -76,37 +262,17 @@ def get_all_items(
     club_id: Optional[int] = None,
     category_id: Optional[int] = None,
     status: Optional[str] = None,
+    model: Optional[str] = None,
     q: Optional[str] = None,
     current_user: User | None = Depends(require_auth),
     db: Session = Depends(get_db),
 ):
     """Get items of your clubs with optional filters"""
-    query = db.query(Item)
-
-    if not access_service.auth_disabled():
-        club_ids = access_service.staff_club_ids(db, current_user)
-        if club_id is not None:
-            if club_id not in club_ids:
-                raise HTTPException(status_code=403, detail="Access denied: club is not yours")
-            club_ids = {club_id}
-        if not club_ids:
-            return []
-        query = query.filter(Item.club_id.in_(club_ids))
-
-    if storage_id:
-        query = query.filter(Item.storage_id == storage_id)
-    if club_id:
-        query = query.filter(Item.club_id == club_id)
-    if category_id:
-        query = query.filter(Item.category_id == category_id)
-    if status:
-        query = query.filter(Item.status == status)
-    if q and q.strip():
-        pattern = f"%{q.strip()}%"
-        query = query.filter(
-            or_(Item.name.ilike(pattern), Item.serial_number.ilike(pattern))
-        )
-
+    query = _visible_items_query(
+        db, current_user, storage_id=storage_id, club_id=club_id,
+        category_id=category_id, status=status, model=model, q=q)
+    if query is None:
+        return []
     return query.order_by(Item.id).offset(skip).limit(limit).all()
 
 
@@ -125,6 +291,10 @@ def update_item(
         club_id = _resolve_item_club(db, data["category_id"], db_item.storage_id)
         if club_id != db_item.club_id:
             raise HTTPException(status_code=400, detail="An item cannot change its club")
+    if "model" in data:
+        # An empty model is not a group; fall back to the unit name.
+        data["model"] = (data["model"] or db_item.name).strip()
+        item_update = item_update.model_copy(update={"model": data["model"]})
 
     return item_crud.update(db, db_obj=db_item, obj_in=item_update)
 

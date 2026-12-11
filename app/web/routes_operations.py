@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Form, Request
 
 from app.web import auth, bff
 from app.web.common import (
-    club_staff, club_storages, csrf_error, fio, form_int, is_staff,
+    all_pages, club_staff, club_storages, csrf_error, fio, form_int, is_staff,
     page_request, pager, render, redirect,
 )
 
@@ -28,6 +28,66 @@ def _transfer_targets(item: Optional[dict], storages: list) -> list:
     ]
 
 
+def _parse_transfer_group(group: Optional[str]) -> Optional[dict]:
+    """Parse the form value club:storage:category:model."""
+    if not group:
+        return None
+    parts = group.split(":", 3)
+    if len(parts) != 4:
+        return None
+    try:
+        club_id, storage_id, category_id = (int(part) for part in parts[:3])
+    except ValueError:
+        return None
+    return {
+        "club_id": club_id,
+        "from_storage_id": storage_id,
+        "category_id": category_id,
+        "model": parts[3],
+    }
+
+
+def _group_targets(group: Optional[dict], storages: list) -> list:
+    if not group:
+        return []
+    return [
+        storage for storage in club_storages(storages, group["club_id"])
+        if storage["id"] != group["from_storage_id"]
+    ]
+
+
+def _transfer_groups(items: list, club_names: dict, storage_names: dict,
+                     category_names: dict) -> list:
+    """Units that may move, folded into model + source storage rows."""
+    groups: dict[tuple, dict] = {}
+    for item in items:
+        if item.get("status") in ("issued", "lost"):
+            continue
+        model = item.get("model") or item.get("name") or ""
+        key = (item.get("club_id"), item.get("storage_id"),
+               item.get("category_id"), model)
+        group = groups.get(key)
+        if group is None:
+            group = {
+                "key": ":".join(str(part) for part in key),
+                "club_id": item.get("club_id"),
+                "from_storage_id": item.get("storage_id"),
+                "category_id": item.get("category_id"),
+                "model": model,
+                "club_name": club_names.get(item.get("club_id"), ""),
+                "storage_name": storage_names.get(item.get("storage_id"), ""),
+                "category_title": category_names.get(item.get("category_id"), ""),
+                "available": 0,
+            }
+            groups[key] = group
+        group["available"] += 1
+
+    result = list(groups.values())
+    result.sort(key=lambda group: (
+        group["model"].lower(), group["storage_name"], group["club_name"]))
+    return result
+
+
 @router.get("/app/transfers")
 async def transfers_page(
     request: Request,
@@ -42,6 +102,7 @@ async def transfers_page(
     _, items = await bff.get("/api/items/", token, limit=1000)
     _, storages = await bff.get("/api/storages/", token, limit=1000)
     _, users = await bff.get("/api/users/", token, limit=1000)
+    categories = await all_pages("/api/categories/", token)
     _, transfers = await bff.get(
         "/api/transfers/", token, skip=skip, limit=limit)
 
@@ -53,18 +114,29 @@ async def transfers_page(
     items_by_id = {item["id"]: item for item in items}
     storage_names = {storage["id"]: storage["name"] for storage in storages}
     user_names = {entry["id"]: fio(entry) for entry in users}
+    _, clubs = await bff.get("/api/clubs/", token)
+    club_names = {club["id"]: club["name"] for club in (clubs or [])}
+    category_names = {category["id"]: category.get("title", "")
+                      for category in categories}
 
     selected_item = items_by_id.get(item_id) if item_id else None
     if selected_item is None and items:
         selected_item = items[0]
     targets = _transfer_targets(selected_item, storages)
 
+    transfer_groups = _transfer_groups(
+        items, club_names, storage_names, category_names)
+    selected_group = transfer_groups[0] if transfer_groups else None
+    batch_targets = _group_targets(selected_group, storages)
+
     pager_data = pager(transfers, page, "/app/transfers")
     rows = []
     for record in pager_data["rows"]:
+        item = items_by_id.get(record["item_id"], {})
         rows.append({
             **record,
-            "item_name": items_by_id.get(record["item_id"], {}).get("name", ""),
+            "item_name": item.get("name", ""),
+            "item_model": item.get("model") or item.get("name", ""),
             "from_name": storage_names.get(record.get("from_storage_id"), ""),
             "to_name": storage_names.get(record.get("to_storage_id"), ""),
             "mover_name": user_names.get(record.get("mover_id"), ""),
@@ -77,6 +149,8 @@ async def transfers_page(
         from_name=storage_names.get(selected_item.get("storage_id"), "")
         if selected_item else "",
         storage_names=storage_names, rows=rows, pager=pager_data,
+        transfer_groups=transfer_groups, selected_group=selected_group,
+        batch_targets=batch_targets,
         today=date.today().isoformat(),
     )
 
@@ -101,6 +175,28 @@ async def transfer_targets_fragment(
         request, "_transfer_targets.html",
         targets=_transfer_targets(selected, storages),
         from_name=storage_names.get(selected.get("storage_id"), "") if selected else "",
+    )
+
+
+@router.get("/app/transfers/batch-targets")
+async def transfer_batch_targets_fragment(
+    request: Request,
+    group: Optional[str] = None,
+    user: dict = Depends(auth.require_user),
+):
+    """HTMX fragment: destination storages of the selected model's club."""
+    token = auth.session_token(request)
+    _, storages = await bff.get("/api/storages/", token)
+    storages = storages if isinstance(storages, list) else []
+
+    parsed = _parse_transfer_group(group)
+    storage_names = {storage["id"]: storage["name"] for storage in storages}
+
+    return render(
+        request, "_transfer_targets.html",
+        targets=_group_targets(parsed, storages),
+        from_name=(storage_names.get(parsed["from_storage_id"], "")
+                   if parsed else ""),
     )
 
 
@@ -139,6 +235,52 @@ async def create_transfer(
     if status != 201:
         return redirect("/app/transfers", item_id=item_id,
                         error=bff.error_detail(data))
+    return redirect("/app/transfers", ok="transferred")
+
+
+@router.post("/app/transfers/batch")
+async def create_transfer_batch(
+    request: Request,
+    group: str = Form(...),
+    to_storage_id: int = Form(...),
+    quantity: str = Form("1"),
+    comment: str = Form(""),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_staff(user):
+        return redirect("/app/transfers", error="Недостаточно прав")
+
+    parsed = _parse_transfer_group(group)
+    if not parsed:
+        return redirect("/app/transfers", error="Выберите модель снаряжения")
+    count = form_int(quantity) or 1
+    if count < 1:
+        return redirect("/app/transfers",
+                        error="Количество должно быть положительным")
+
+    payload = {
+        "club_id": parsed["club_id"],
+        "from_storage_id": parsed["from_storage_id"],
+        "to_storage_id": to_storage_id,
+        "date": date.today().isoformat(),
+        # The person moving the item is always the logged-in user
+        "mover_id": user["id"],
+        "lines": [{
+            "category_id": parsed["category_id"],
+            "model": parsed["model"],
+            "quantity": count,
+        }],
+    }
+    if comment.strip():
+        payload["comment"] = comment.strip()
+
+    status, data = await bff.post(
+        "/api/transfers/batch", auth.session_token(request), payload)
+    if status != 201:
+        return redirect("/app/transfers", error=bff.error_detail(data))
     return redirect("/app/transfers", ok="transferred")
 
 

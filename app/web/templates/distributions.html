@@ -10,23 +10,31 @@
 
 <div class="card">
   <h2>Выдать снаряжение</h2>
-  <p class="hint">Выдающий — вы: {{ user.surname }} {{ user.name }}. Получателя выбирайте из членов клуба вещи.</p>
+  <p class="hint">Выдающий — вы: {{ user.surname }} {{ user.name }}. Выберите модель и количество: каждая единица получит свою запись в истории, но в списках они собраны в одну строку.</p>
 
-  {% if available_items %}
+  {% if available_groups %}
   <form method="post" action="/app/distributions" class="issue-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <label class="field">
-      <span>Предмет</span>
-      <select name="item_id"
+      <span>Модель</span>
+      <select name="group"
               hx-get="/app/distributions/getters"
               hx-target="#getter-wrap"
               hx-swap="innerHTML"
               hx-trigger="change">
-        {% for item in available_items %}
-        <option value="{{ item.id }}" {{ 'selected' if selected_item and item.id == selected_item.id }}>{{ item.name }}</option>
+        {% for group in available_groups %}
+        <option value="{{ group.key }}" {{ 'selected' if selected_group and group.key == selected_group.key }}>
+          {{ group.model }} — {{ group.available }} шт.{% if group.club_name %} · {{ group.club_name }}{% endif %}
+        </option>
         {% endfor %}
       </select>
+    </label>
+
+    <label class="field">
+      <span>Количество</span>
+      <input type="number" name="quantity" min="1" max="100" value="1">
+      <span class="hint">Не больше, чем доступно у выбранной модели.</span>
     </label>
 
     <label class="field">
@@ -55,7 +63,7 @@
 <div class="card">
   <div class="card-head">
     <div>
-      <h2 style="margin:0">Выдано сейчас: {{ active_count }}</h2>
+      <h2 style="margin:0">Выдано сейчас: {{ active_count }} ед.</h2>
       <p class="hint" style="margin:6px 0 0">
         {% if overdue_count %}
         <span class="badge overdue">{{ overdue_label }}: {{ overdue_count }}</span>
@@ -71,15 +79,30 @@
   </div>
 
   {% if rows %}
+  <form id="accept-batch-form" method="post" action="/app/distributions/accept-batch"
+        class="grid" style="margin-bottom:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="view" value="active">
+    <label class="field">
+      <span>Дата приёма</span>
+      <input type="date" name="accepting_date" value="{{ today }}">
+    </label>
+    <label class="field wide">
+      <span>Комментарий (необязательно)</span>
+      <input type="text" name="comment" placeholder="Общий для отмеченных выдач">
+    </label>
+    <button type="submit">Принять отмеченные</button>
+  </form>
+
   <div class="scroll">
     <table>
       <thead>
         <tr>
-          <th>ID</th>
-          <th class="col-name">Предмет</th>
+          <th><span class="hint">Выбрать</span></th>
+          <th class="col-name">Модель</th>
           <th>Клуб</th>
           <th>Кому</th>
-          <th>Выдал</th>
+          <th>Кол-во</th>
           <th>Выдано</th>
           <th>Вернуть до</th>
           <th>Статус</th>
@@ -87,28 +110,45 @@
         </tr>
       </thead>
       <tbody>
-        {% for row in rows %}
-        <tr class="{{ 'overdue' if row.overdue_days }}">
-          <td>{{ row.id }}</td>
+        {% for group in rows %}
+        <tr class="{{ 'overdue' if group.overdue_days }}">
+          <td>
+            <input type="checkbox" name="distribution_ids"
+                   value="{{ group.distribution_ids_csv }}"
+                   form="accept-batch-form" aria-label="Выбрать выдачу">
+          </td>
           <td class="col-name">
-            {{ row.item_name }}
-            <div class="hint">{{ row.storage_name }}</div>
+            {{ group.item_model }}
+            <div class="hint">{{ group.unit_summary }}</div>
           </td>
-          <td>{{ row.item_club_name or '—' }}</td>
+          <td>{{ group.item_club_name or '—' }}</td>
           <td>
-            {{ row.getter_name or '—' }}
-            {% if row.getter_phone %}<div class="hint">{{ row.getter_phone }}</div>{% endif %}
+            {{ group.getter_name or '—' }}
+            {% if group.getter_phone %}<div class="hint">{{ group.getter_phone }}</div>{% endif %}
           </td>
-          <td>{{ row.giver_name or '—' }}</td>
-          <td>{{ ru_date(row.date) }}</td>
+          <td>{{ group.count }}</td>
+          <td>{{ ru_date(group.date) }}</td>
           <td>
-            {{ ru_date(row.expiration_date) }}
-            {% if row.overdue_days %}
-            <div><span class="badge overdue">{{ overdue_label }} · {{ row.overdue_days }} дн.</span></div>
+            {{ ru_date(group.expiration_date) }}
+            {% if group.overdue_days %}
+            <div><span class="badge overdue">{{ overdue_label }} · {{ group.overdue_days }} дн.</span></div>
             {% endif %}
           </td>
-          <td><span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span></td>
-          <td>{% include "_accept_form.html" %}</td>
+          <td><span class="badge {{ group.status }}">{{ translate_status(group.status) }}</span></td>
+          <td>
+            <details class="accept">
+              <summary>Экземпляры ({{ group.count }})</summary>
+              <ul class="unit-list">
+                {% for row in group.units %}
+                <li>
+                  <span>{{ row.item_name }}</span>
+                  <span class="hint">{{ row.storage_name }}</span>
+                  {% include "_accept_form.html" %}
+                </li>
+                {% endfor %}
+              </ul>
+            </details>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
@@ -128,6 +168,7 @@
         <tr>
           <th>ID</th>
           <th class="col-name">Предмет</th>
+          <th>Модель</th>
           <th>Статус</th>
           <th>Выдал</th>
           <th>Получил</th>
@@ -145,6 +186,7 @@
             {{ row.item_name }}
             <div class="hint">{{ row.storage_name }}</div>
           </td>
+          <td>{{ row.item_model or '—' }}</td>
           <td>
             <div class="badge-row">
               <span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span>

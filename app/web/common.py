@@ -50,6 +50,7 @@ templates.env.globals.update(ru_date=ru_date, ru_datetime=ru_datetime)
 FLASH_MESSAGES = {
     "issued": "Снаряжение выдано",
     "accepted": "Снаряжение принято",
+    "accepted_batch": "Отмеченные выдачи приняты",
     "registered": "Регистрация завершена — войдите с новым паролем",
     "logged_out": "Вы вышли из системы",
     "transferred": "Снаряжение перемещено",
@@ -73,6 +74,7 @@ FLASH_MESSAGES = {
     "parameter_updated": "Свойство сохранено",
     "property_deleted": "Свойство удалено",
     "item_created": "Снаряжение добавлено",
+    "items_created": "Партия снаряжения добавлена",
     "item_updated": "Снаряжение сохранено",
     "item_deleted": "Снаряжение удалено",
     "photo_added": "Фотография добавлена",

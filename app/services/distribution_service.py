@@ -3,13 +3,20 @@
 Rule: an Item status is derived from the last event applied to it
 (issue -> 'issued', return -> 'available', lost -> 'lost').
 """
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.crud.distribution_crud import distribution_crud
 from app.crud.item_crud import item_crud
 from app.crud.storage_crud import storage_crud
-from app.models import Distribution, Transfer
-from app.schemas.distribution_schema import DistributionCreate, DistributionUpdate
+from app.models import Distribution, Item, Transfer
+from app.schemas.distribution_schema import (
+    DistributionBatchCreate, DistributionCreate, DistributionUpdate,
+)
 from app.services.exceptions import BusinessRuleError
+
+
+# One batch should stay a deliberate action, not an accidental 10k rows.
+MAX_BATCH_ITEMS = 100
 
 
 # What an item's status becomes after a distribution changes to this status
@@ -42,6 +49,79 @@ def create_distribution(db: Session, data: DistributionCreate) -> Distribution:
     return distribution
 
 
+def create_distributions_batch(
+    db: Session, data: DistributionBatchCreate
+) -> list[Distribution]:
+    """Issue several units by model in one transaction.
+
+    Rows are locked with SELECT ... FOR UPDATE, so two storekeepers issuing
+    the same last unit at the same time cannot both succeed: the second
+    one waits and then finds fewer units than requested.
+
+    A line names a model (not an item id), so the caller does not have to
+    know individual item ids. The specific units are picked in id order
+    and keep their own history.
+    """
+    if not data.lines:
+        raise BusinessRuleError("Batch must not be empty")
+    total = sum(line.quantity for line in data.lines)
+    if total < 1:
+        raise BusinessRuleError("Batch must contain at least one item")
+    if total > MAX_BATCH_ITEMS:
+        raise BusinessRuleError(
+            f"Too many items in one batch (max {MAX_BATCH_ITEMS})")
+
+    created: list[Distribution] = []
+    for line in data.lines:
+        model = (line.model or "").strip()
+        if not model:
+            raise BusinessRuleError("Item model is required")
+        if line.quantity < 1:
+            raise BusinessRuleError("Quantity must be at least 1")
+
+        items = (
+            db.query(Item)
+            .filter(
+                Item.club_id == data.club_id,
+                Item.category_id == line.category_id,
+                func.coalesce(Item.model, Item.name) == model,
+                Item.status == "available",
+            )
+            .order_by(Item.id)
+            .with_for_update()
+            .limit(line.quantity)
+            .all()
+        )
+        if len(items) < line.quantity:
+            raise BusinessRuleError(
+                f"Not enough available units for model '{model}' "
+                f"(requested {line.quantity}, available {len(items)})")
+
+        for item in items:
+            distribution = Distribution(
+                item_id=item.id,
+                giver_id=data.giver_id,
+                getter_id=data.getter_id,
+                date=data.date,
+                expiration_date=data.expiration_date,
+                status="issued",
+                comment=data.comment,
+            )
+            item.status = "issued"
+            db.add(distribution)
+            db.add(item)
+            created.append(distribution)
+
+        # The session does not autoflush, and the next line may name the
+        # same model: flush so it sees the statuses we just changed.
+        db.flush()
+
+    db.commit()
+    for distribution in created:
+        db.refresh(distribution)
+    return created
+
+
 def update_distribution(
     db: Session, distribution_id: int, data: DistributionUpdate
 ) -> Distribution:
@@ -68,27 +148,18 @@ def update_distribution(
     return updated
 
 
-def return_distribution(
+def _prepare_return(
     db: Session,
-    distribution_id: int,
+    distribution: Distribution,
     accepter_id: int | None,
     accepting_date,
-    comment: str | None = None,
-    storage_id: int | None = None,
-) -> Distribution:
-    """Accept an item back.
+    comment: str | None,
+    storage_id: int | None,
+) -> tuple[Item, Transfer | None]:
+    """Validate one acceptance and mutate the rows without committing.
 
-    The item becomes 'available' and is put back into a storage. By
-    default that is its current storage; the accepter may choose
-    another storage of the same club, in which case a Transfer record
-    keeps the movement history (mover = giver, receiver = accepter).
-
-    Everything is written in one transaction, so a failed return never
-    leaves a half-updated item behind.
+    The caller commits once, so a batch return stays all-or-nothing.
     """
-    distribution = distribution_crud.get(db, distribution_id)
-    if not distribution:
-        raise BusinessRuleError("Distribution not found")
     if distribution.status == "returned":
         raise BusinessRuleError("Distribution is already returned")
 
@@ -128,6 +199,34 @@ def return_distribution(
     if item.status == "issued":
         item.status = "available"
 
+    return item, transfer
+
+
+def return_distribution(
+    db: Session,
+    distribution_id: int,
+    accepter_id: int | None,
+    accepting_date,
+    comment: str | None = None,
+    storage_id: int | None = None,
+) -> Distribution:
+    """Accept an item back.
+
+    The item becomes 'available' and is put back into a storage. By
+    default that is its current storage; the accepter may choose
+    another storage of the same club, in which case a Transfer record
+    keeps the movement history (mover = giver, receiver = accepter).
+
+    Everything is written in one transaction, so a failed return never
+    leaves a half-updated item behind.
+    """
+    distribution = distribution_crud.get(db, distribution_id)
+    if not distribution:
+        raise BusinessRuleError("Distribution not found")
+
+    item, transfer = _prepare_return(
+        db, distribution, accepter_id, accepting_date, comment, storage_id)
+
     db.add(distribution)
     db.add(item)
     if transfer is not None:
@@ -136,3 +235,49 @@ def return_distribution(
     db.refresh(distribution)
 
     return distribution
+
+
+def return_distributions_batch(
+    db: Session,
+    distribution_ids: list[int],
+    accepter_id: int | None,
+    accepting_date,
+    comment: str | None = None,
+    storage_id: int | None = None,
+) -> list[Distribution]:
+    """Accept several issues back in one transaction.
+
+    Used by the grouped "Выдано сейчас" row: one mistake in any unit
+    rolls the whole group back, so the list never shows a half-accepted
+    batch.
+    """
+    unique_ids = list(dict.fromkeys(distribution_ids))
+    if not unique_ids:
+        raise BusinessRuleError("No distributions selected")
+
+    distributions: list[Distribution] = []
+    pending: list[Item] = []
+    transfers: list[Transfer] = []
+    for distribution_id in unique_ids:
+        distribution = distribution_crud.get(db, distribution_id)
+        if not distribution:
+            raise BusinessRuleError("Distribution not found")
+        item, transfer = _prepare_return(
+            db, distribution, accepter_id, accepting_date, comment, storage_id)
+        distributions.append(distribution)
+        pending.append(item)
+        if transfer is not None:
+            transfers.append(transfer)
+
+    for distribution in distributions:
+        db.add(distribution)
+    for item in pending:
+        db.add(item)
+    for transfer in transfers:
+        db.add(transfer)
+    db.commit()
+    for distribution in distributions:
+        db.refresh(distribution)
+
+    return distributions
+

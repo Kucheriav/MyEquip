@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, Enum
+from sqlalchemy import Column, Integer, String, ForeignKey, Enum, Index
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -8,6 +8,10 @@ class Item(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False, index=True)
+    # Grouping label for identical units ("Карабин", "Палатка Tramp Scout 3").
+    # Individual units keep their own name, serial number and history; the
+    # model is what makes a batch visible as one row in the list.
+    model = Column(String(100), nullable=True)
     category_id = Column(Integer, ForeignKey('categories.id'), nullable=False)
     storage_id = Column(Integer, ForeignKey('storages.id'), nullable=False)
     # Ownership is by club and never changes (a transfer only moves the
@@ -19,6 +23,10 @@ class Item(Base):
         nullable=False
     )
     serial_number = Column(String(100), unique=True, nullable=True)
+
+    __table_args__ = (
+        Index("ix_items_club_model", "club_id", "model"),
+    )
 
     # Relationships
     category = relationship("Category", back_populates="items")

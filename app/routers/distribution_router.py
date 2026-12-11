@@ -8,7 +8,8 @@ from app.database import get_db
 from app.crud import DistributionCRUD, ItemCRUD
 from app.crud.user_crud import user_crud
 from app.schemas.distribution_schema import (
-    DistributionCreate, DistributionUpdate, DistributionResponse
+    DistributionBatchCreate, DistributionBatchReturn, DistributionCreate,
+    DistributionUpdate, DistributionResponse,
 )
 from app.services import distribution_service, access_service, BusinessRuleError
 from app.dependencies import require_auth
@@ -67,6 +68,63 @@ def create_distribution(
 
     try:
         return distribution_service.create_distribution(db, data=distribution)
+    except BusinessRuleError as e:
+        _handle_business_rule(e)
+
+
+@router.post("/batch", response_model=List[DistributionResponse], status_code=201)
+def create_distributions_batch(
+    batch: DistributionBatchCreate,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Issue several units by model in one atomic transaction."""
+    access_service.ensure_staff(db, current_user, batch.club_id)
+    if not access_service.is_staff_member(db, batch.giver_id, batch.club_id):
+        raise HTTPException(
+            status_code=400,
+            detail="The giver must be a leader or storekeeper of this club",
+        )
+    if not access_service.is_club_member(db, batch.getter_id, batch.club_id):
+        raise HTTPException(
+            status_code=400, detail="The getter is not a member of this club")
+
+    try:
+        return distribution_service.create_distributions_batch(db, data=batch)
+    except BusinessRuleError as e:
+        _handle_business_rule(e)
+
+
+@router.post("/return-batch", response_model=List[DistributionResponse])
+def return_distributions_batch(
+    request: DistributionBatchReturn,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Accept several issues back at once (grouped row in the UI)."""
+    distributions = [
+        _get_visible_distribution(db, current_user, distribution_id)
+        for distribution_id in request.distribution_ids
+    ]
+    if request.accepter_id is not None:
+        for distribution in distributions:
+            item = item_crud.get(db, distribution.item_id)
+            if item and not access_service.is_staff_member(
+                    db, request.accepter_id, item.club_id):
+                raise HTTPException(
+                    status_code=400,
+                    detail="The accepter must be a leader or storekeeper of this club",
+                )
+
+    try:
+        return distribution_service.return_distributions_batch(
+            db,
+            distribution_ids=request.distribution_ids,
+            accepter_id=request.accepter_id,
+            accepting_date=request.accepting_date or date.today(),
+            comment=request.comment,
+            storage_id=request.storage_id,
+        )
     except BusinessRuleError as e:
         _handle_business_rule(e)
 
