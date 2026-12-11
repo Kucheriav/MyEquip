@@ -1050,6 +1050,28 @@ async def duplicate_item(
         target, ok="item_duplicated" if count == 1 else "items_duplicated")
 
 
+@router.post("/app/items/{item_id}/delete")
+async def delete_item(
+    request: Request,
+    item_id: int,
+    next: str = Form("/app/items"),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    """Delete an item; the API allows this for the club leader only."""
+    target = safe_next(next)
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_staff(user):
+        return redirect("/app/items", error="Недостаточно прав")
+
+    status_code, data = await bff.delete(
+        f"/api/items/{item_id}", auth.session_token(request))
+    if status_code not in (200, 204):
+        return redirect(target, error=bff.error_detail(data))
+    return redirect(target, ok="item_deleted")
+
+
 @router.post("/app/items/{item_id}")
 async def update_item(
     request: Request,

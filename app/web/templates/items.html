@@ -194,6 +194,14 @@
                   <input type="hidden" name="quantity" value="1">
                   <button type="submit" class="button secondary">Дублировать</button>
                 </form>
+                {% if item.club_id in led_clubs %}
+                <form method="post" action="/app/items/{{ item.id }}/delete" class="inline-form"
+                      onsubmit="return confirm('Удалить эту единицу снаряжения? Действие нельзя отменить.');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="{{ return_url }}">
+                  <button type="submit" class="button danger">Удалить</button>
+                </form>
+                {% endif %}
               </div>
             </td>
           </tr>
