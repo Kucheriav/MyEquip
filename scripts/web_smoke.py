@@ -18,7 +18,7 @@ import io
 import re
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 
@@ -1000,6 +1000,83 @@ def main():
           and all(row["status"] == "returned" for row in accepted_batch),
           accepted_batch)
 
+    # ---------- 9e. Duplicate and delete items ----------
+    groups_page_before = browser.get(
+        f"{BASE_URL}/app/items", params={"view": "groups", "q": batch_model})
+    check("the grouped list offers duplication",
+          f"/app/items/{batch_units[0]['id']}/duplicate" in groups_page_before.text
+          and "Дублировать" in groups_page_before.text,
+          groups_page_before.text[:400])
+
+    duplicate_batch = browser.post(
+        f"{BASE_URL}/app/items/{batch_units[0]['id']}/duplicate",
+        allow_redirects=False, data={
+            "quantity": "2",
+            "next": f"/app/items?view=groups&q={batch_model}",
+            "csrf_token": csrf,
+        })
+    check("two copies are created from the model row",
+          duplicate_batch.status_code == 303
+          and "ok=items_duplicated" in duplicate_batch.headers.get("location", ""),
+          f"{duplicate_batch.status_code} {duplicate_batch.headers.get('location')}")
+
+    units_after_copy = api.get(
+        f"{BASE_URL}/api/items/", headers=auth,
+        params={"model": batch_model}).json()
+    copies = [unit for unit in units_after_copy
+              if unit["name"].endswith(("№4", "№5"))]
+    check("copies continue the numbering without the serial number",
+          len(copies) == 2
+          and all(unit["serial_number"] is None
+                  and unit["status"] == "available" for unit in copies),
+          copies)
+    check("copies keep the model and storage of the source",
+          all(unit["model"] == batch_model
+              and unit["storage_id"] == batch_units[0]["storage_id"]
+              for unit in copies), copies)
+
+    duplicate_one = browser.post(
+        f"{BASE_URL}/app/items/{batch_units[0]['id']}/duplicate",
+        allow_redirects=False, data={
+            "quantity": "1",
+            "next": f"/app/items?view=units&model={batch_model}",
+            "csrf_token": csrf,
+        })
+    check("a single copy is created from the unit row",
+          duplicate_one.status_code == 303
+          and "ok=item_duplicated" in duplicate_one.headers.get("location", ""),
+          f"{duplicate_one.status_code} {duplicate_one.headers.get('location')}")
+
+    throwaway = api.post(f"{BASE_URL}/api/items/", headers=auth, json={
+        "name": f"Удаляемая-{STAMP}", "category_id": category["id"],
+        "storage_id": storage1["id"], "status": "available",
+    }).json()
+    throwaway_id = throwaway["id"]
+    deleted = browser.post(
+        f"{BASE_URL}/app/items/{throwaway_id}/delete", allow_redirects=False,
+        data={"next": "/app/items?view=units", "csrf_token": csrf})
+    check("the leader deletes an item without history",
+          deleted.status_code == 303
+          and "ok=item_deleted" in deleted.headers.get("location", ""),
+          f"{deleted.status_code} {deleted.headers.get('location')}")
+    check("the deleted item is gone",
+          api.get(f"{BASE_URL}/api/items/{throwaway_id}",
+                  headers=auth).status_code == 404)
+
+    blocked_delete = browser.post(
+        f"{BASE_URL}/app/items/{item_id}/delete", allow_redirects=False,
+        data={"next": "/app/items?view=units", "csrf_token": csrf})
+    blocked_location = unquote(blocked_delete.headers.get("location", ""))
+    check("an item with history cannot be deleted from the web",
+          blocked_delete.status_code == 303
+          and "error=" in blocked_location
+          and "история" in blocked_location
+          and "Потеряно" in blocked_location,
+          blocked_location)
+    check("the blocked item still exists",
+          api.get(f"{BASE_URL}/api/items/{item_id}",
+                  headers=auth).status_code == 200)
+
     transfers_page = browser.get(f"{BASE_URL}/app/transfers")
     check("the transfers page offers a batch form",
           "Переместить партией" in transfers_page.text)
@@ -1100,6 +1177,10 @@ def main():
     sk_page = sk_browser.get(f"{BASE_URL}/app/items")
     expect("storekeeper sees the equipment page", sk_page, 200)
     check("storekeeper sees the club equipment", "Веб-рюкзак" in sk_page.text)
+    sk_units = sk_browser.get(f"{BASE_URL}/app/items", params={"view": "units"})
+    check("storekeeper does not get delete buttons",
+          sk_units.status_code == 200 and "/delete" not in sk_units.text,
+          sk_units.text[:400])
 
     sk_users = api.get(f"{BASE_URL}/api/users/", headers=auth).json()
     sk_person = next((entry for entry in sk_users if entry["phone"] == sk_phone), None)

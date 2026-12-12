@@ -16,6 +16,7 @@ Usage:
     python scripts/smoke_test.py            # against 127.0.0.1:8000
     python scripts/smoke_test.py BASE_URL   # custom base URL
 """
+import base64
 import hashlib
 import os
 import sys
@@ -1035,6 +1036,108 @@ check(
 returned3_item = requests.get(f"{BASE_URL}/items/{item_id}", headers=sk_auth).json()
 expect("item keeps its storage when none is chosen",
        returned3_item["storage_id"] == storage_id, returned3_item["storage_id"])
+
+# ============ 15b. Duplication and safe deletion ============
+PNG_1PX = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+    "YAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
+
+dup_model = f"Дубль-{stamp}"
+dup_units = check(
+    "create numbered units for duplication",
+    requests.post(f"{BASE_URL}/items/batch", headers=auth, json={"items": [
+        {"name": f"{dup_model} №1", "model": dup_model,
+         "category_id": category_id, "storage_id": storage_id,
+         "status": "available", "serial_number": f"{dup_model}-SN-1"},
+        {"name": f"{dup_model} №2", "model": dup_model,
+         "category_id": category_id, "storage_id": storage_id,
+         "status": "available"},
+    ]}),
+    201,
+)
+dup_source = dup_units[0] if dup_units else None
+check(
+    "attach a property to the source unit",
+    requests.post(f"{BASE_URL}/item-parameters/", headers=auth, json={
+        "item_id": dup_source["id"], "parameter_id": parameter_id,
+        "value_id": value_id, "custom_value": None}),
+    201,
+)
+check(
+    "upload a photo to the source unit",
+    requests.post(
+        f"{BASE_URL}/item-photos/item/{dup_source['id']}", headers=auth,
+        files={"file": ("pixel.png", PNG_1PX, "image/png")}),
+    201,
+)
+
+copies = check(
+    "leader duplicates a unit twice",
+    requests.post(f"{BASE_URL}/items/{dup_source['id']}/duplicate",
+                  headers=auth, json={"quantity": 2}),
+    201,
+)
+expect("duplication returns two units", copies and len(copies) == 2, copies)
+if copies:
+    expect("copies continue the model numbering",
+           [row["name"] for row in copies]
+           == [f"{dup_model} №3", f"{dup_model} №4"], copies)
+    expect("copies clear the unique serial number",
+           all(row["serial_number"] is None for row in copies), copies)
+    expect("copies are available and keep model/club/storage",
+           all(row["status"] == "available"
+               and row["model"] == dup_model
+               and row["club_id"] == club_id
+               and row["category_id"] == category_id
+               and row["storage_id"] == storage_id
+               for row in copies), copies)
+    for copy in copies:
+        copied_params = requests.get(
+            f"{BASE_URL}/item-parameters/item/{copy['id']}",
+            headers=auth).json()
+        expect(f"properties are copied to unit {copy['id']}",
+               any(p["parameter_id"] == parameter_id
+                   and p["value_id"] == value_id for p in copied_params),
+               copied_params)
+        copied_photos = requests.get(
+            f"{BASE_URL}/item-photos/item/{copy['id']}", headers=auth).json()
+        expect(f"photos are copied to unit {copy['id']}",
+               len(copied_photos) == 1
+               and copied_photos[0]["size"] == len(PNG_1PX),
+               copied_photos)
+
+check(
+    "an over-sized duplication is rejected",
+    requests.post(f"{BASE_URL}/items/{dup_source['id']}/duplicate",
+                  headers=auth, json={"quantity": 101}),
+    400,
+)
+check(
+    "a foreign leader cannot duplicate",
+    requests.post(f"{BASE_URL}/items/{dup_source['id']}/duplicate",
+                  headers=foreign_auth, json={"quantity": 1}),
+    403,
+)
+
+if copies:
+    copy_to_delete = copies[0]["id"]
+    check(
+        "leader deletes a copy without history",
+        requests.delete(f"{BASE_URL}/items/{copy_to_delete}", headers=auth),
+        204,
+    )
+    check(
+        "the deleted copy is gone",
+        requests.get(f"{BASE_URL}/items/{copy_to_delete}", headers=auth),
+        404,
+    )
+check(
+    "an item with history cannot be deleted",
+    requests.delete(f"{BASE_URL}/items/{item_id}", headers=auth),
+    400,
+)
+expect("the item with history still exists",
+       requests.get(f"{BASE_URL}/items/{item_id}", headers=auth).status_code == 200)
 
 # ============ 16. Access control & misc ============
 check("anonymous read rejected with 401", requests.get(f"{BASE_URL}/clubs"), 401)
