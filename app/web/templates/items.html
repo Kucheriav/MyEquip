@@ -118,7 +118,16 @@
             <td>{{ group.maintenance }}</td>
             <td>{{ group.lost }}</td>
             <td>
-              <a class="button secondary" href="{{ group.units_url }}">Экземпляры</a>
+              <div class="row-actions">
+                <a class="button secondary" href="{{ group.units_url }}">Экземпляры</a>
+                <form method="post" action="/app/items/{{ group.sample_item_id }}/duplicate" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="{{ return_url }}">
+                  <input type="number" name="quantity" value="1" min="1" max="100"
+                         title="Сколько копий создать (свойства — у первой единицы модели)">
+                  <button type="submit" class="button secondary">Дублировать</button>
+                </form>
+              </div>
             </td>
           </tr>
           {% endfor %}
@@ -176,7 +185,25 @@
             </td>
             <td>{{ item.serial_number or '—' }}</td>
             <td class="hint">{{ props_by_item.get(item.id) or '—' }}</td>
-            <td><a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a></td>
+            <td>
+              <div class="row-actions">
+                <a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a>
+                <form method="post" action="/app/items/{{ item.id }}/duplicate" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="{{ return_url }}">
+                  <input type="hidden" name="quantity" value="1">
+                  <button type="submit" class="button secondary">Дублировать</button>
+                </form>
+                {% if item.club_id in led_clubs %}
+                <form method="post" action="/app/items/{{ item.id }}/delete" class="inline-form"
+                      onsubmit="return confirm('Удалить эту единицу снаряжения? Действие нельзя отменить.');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="{{ return_url }}">
+                  <button type="submit" class="button danger">Удалить</button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
           </tr>
           {% endfor %}
         </tbody>

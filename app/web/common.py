@@ -77,6 +77,8 @@ FLASH_MESSAGES = {
     "items_created": "Партия снаряжения добавлена",
     "item_updated": "Снаряжение сохранено",
     "item_deleted": "Снаряжение удалено",
+    "item_duplicated": "Создана копия снаряжения",
+    "items_duplicated": "Созданы копии снаряжения",
     "photo_added": "Фотография добавлена",
     "photo_deleted": "Фотография удалена",
 }
