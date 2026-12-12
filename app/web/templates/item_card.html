@@ -195,6 +195,9 @@
                  alt="{{ photo.original_name or item.name }}" loading="lazy">
           </a>
           <figcaption>
+            {% if photo.asset_id and photo.asset_id == standard_asset_id %}
+            <span class="badge available">Стандартное фото</span>
+            {% endif %}
             <span class="hint">{{ (photo.size / 1024) | round | int }} КБ ·
               {{ ru_datetime(photo.created_at) }}</span>
             <form method="post"
@@ -219,6 +222,44 @@
       </form>
       <p class="hint">JPEG, PNG или WebP до {{ max_photo_mb }} МБ, не больше
         {{ max_photos }} фото. Первое фото показывается в списке.</p>
+
+      <h3>Добавить из библиотеки клуба</h3>
+      {% if library_assets %}
+      <div class="photo-grid">
+        {% for asset in library_assets %}
+        <figure>
+          <a href="/app/media-assets/{{ asset.id }}/file"
+             target="_blank" rel="noopener">
+            <img src="/app/media-assets/{{ asset.id }}/file"
+                 alt="{{ asset.original_name or 'Фото из библиотеки' }}"
+                 loading="lazy">
+          </a>
+          <figcaption>
+            {% if asset.id in standard_asset_ids %}
+            <span class="badge">Стандартное категории</span>
+            {% endif %}
+            <span class="hint">{{ (asset.size / 1024) | round | int }} КБ ·
+              {{ ru_datetime(asset.created_at) }}</span>
+            {% if asset.id in photo_asset_ids %}
+            <span class="hint">Уже у вещи</span>
+            {% else %}
+            <form method="post"
+                  action="/app/items/{{ item.id }}/photos/from-asset">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="asset_id" value="{{ asset.id }}">
+              <button type="submit">Добавить</button>
+            </form>
+            {% endif %}
+          </figcaption>
+        </figure>
+        {% endfor %}
+      </div>
+      <p class="hint">Одно и то же фото можно использовать у разных вещей —
+        файл не копируется.</p>
+      {% else %}
+      <p class="empty">В библиотеке клуба пока нет фото. Загрузите первое
+        выше — оно попадёт в библиотеку и станет доступно другим вещам.</p>
+      {% endif %}
     </div>
   </aside>
 </div>

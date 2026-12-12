@@ -1141,14 +1141,41 @@ async def item_card_page(
         bff.get(f"/api/transfers/item/{item_id}", token),
         bff.get(f"/api/breakdowns/item/{item_id}", token),
         bff.get("/api/users/", token, limit=1000),
+        bff.get("/api/media-assets/", token, club_id=item["club_id"],
+                limit=1000),
     )
     (_, clubs), (_, storages), (_, categories), (_, item_parameters), \
         (_, parameters), (_, values), (_, photos), (_, distributions), \
-        (_, transfers), (_, breakdowns), (_, users) = results
+        (_, transfers), (_, breakdowns), (_, users), (_, library_assets) = results
 
     parameter_names = {p["id"]: p["name"] for p in _as_list(parameters)}
     value_texts = {v["id"]: v["value"] for v in _as_list(values)}
     user_names = {u["id"]: fio(u) for u in _as_list(users)}
+    category_rows = _as_list(categories)
+    categories_by_id = {c["id"]: c for c in category_rows}
+
+    def effective_standard_id(category_id):
+        seen = set()
+        while category_id and category_id not in seen:
+            seen.add(category_id)
+            category = categories_by_id.get(category_id)
+            if category is None:
+                return None
+            if category.get("standard_asset_id"):
+                return category["standard_asset_id"]
+            category_id = category.get("parent_id")
+        return None
+
+    standard_asset_id = effective_standard_id(item["category_id"])
+    standard_asset_ids = {
+        category["standard_asset_id"]
+        for category in category_rows
+        if category.get("standard_asset_id")
+    }
+    photo_rows = sorted(_as_list(photos), key=lambda photo: photo["id"])
+    photo_asset_ids = {
+        photo.get("asset_id") for photo in photo_rows if photo.get("asset_id")
+    }
     distributions = sorted(
         _as_list(distributions), key=lambda row: row["id"], reverse=True)
     active_distribution = next(
@@ -1169,7 +1196,11 @@ async def item_card_page(
              if storage["id"] == item["storage_id"]), ""),
         properties=_property_rows(
             _as_list(item_parameters), parameter_names, value_texts),
-        photos=sorted(_as_list(photos), key=lambda photo: photo["id"]),
+        photos=photo_rows,
+        library_assets=_as_list(library_assets),
+        standard_asset_id=standard_asset_id,
+        standard_asset_ids=standard_asset_ids,
+        photo_asset_ids=photo_asset_ids,
         active_distribution=active_distribution,
         distributions=distributions,
         transfers=sorted(
@@ -1211,6 +1242,28 @@ async def upload_item_photo(
     if status != 201:
         return redirect(f"/app/items/{item_id}", error=bff.error_detail(payload))
     return redirect(f"/app/items/{item_id}", ok="photo_added")
+
+
+@router.post("/app/items/{item_id}/photos/from-asset")
+async def attach_item_photo_from_asset(
+    request: Request,
+    item_id: int,
+    asset_id: int = Form(...),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    """Attach a photo that already lives in the club library."""
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_staff(user):
+        return redirect(f"/app/items/{item_id}", error="Недостаточно прав")
+
+    status, payload = await bff.post(
+        f"/api/item-photos/item/{item_id}/from-asset",
+        auth.session_token(request), {"asset_id": asset_id})
+    if status != 201:
+        return redirect(f"/app/items/{item_id}", error=bff.error_detail(payload))
+    return redirect(f"/app/items/{item_id}", ok="photo_attached")
 
 
 @router.post("/app/items/{item_id}/photos/{photo_id}/delete")
