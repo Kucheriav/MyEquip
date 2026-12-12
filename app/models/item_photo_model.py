@@ -24,6 +24,18 @@ class ItemPhoto(Base):
         index=True,
     )
     file_path = Column(String(255), nullable=False)
+    # A shared library photo. New photos always have one; legacy rows are
+    # backfilled by migration 0003. file_path stays in sync for old code.
+    asset_id = Column(
+        Integer,
+        ForeignKey(
+            "media_assets.id",
+            name="fk_item_photos_asset",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
     original_name = Column(String(255), nullable=True)
     content_type = Column(String(100), nullable=False)
     size = Column(Integer, nullable=False)
@@ -35,3 +47,4 @@ class ItemPhoto(Base):
     created_at = Column(DateTime, default=datetime.now, nullable=False)
 
     item = relationship("Item", back_populates="photos")
+    asset = relationship("MediaAsset", back_populates="item_photos")

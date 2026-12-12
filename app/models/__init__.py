@@ -6,6 +6,7 @@ from app.models.parameter_model import Parameter
 from app.models.value_model import Value
 from app.models.item_model import Item
 from app.models.item_photo_model import ItemPhoto
+from app.models.media_asset_model import MediaAsset
 from app.models.storage_model import Storage
 from app.models.distribution_model import (
     ACTIVE_DISTRIBUTION_STATUSES,
@@ -26,6 +27,7 @@ __all__ = [
     "Value",
     "Item",
     "ItemPhoto",
+    "MediaAsset",
     "Storage",
     "Distribution",
     "ACTIVE_DISTRIBUTION_STATUSES",
