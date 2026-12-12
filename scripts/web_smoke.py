@@ -803,6 +803,132 @@ def main():
               f"{BASE_URL}/app/items/{new_item_id}/photos/{photo_id}/file"
           ).status_code == 404)
 
+    # ---------- 9b. Standard category photo and the club library ----------
+    photo_category_title = f"Фото-категория-{STAMP}"
+    created_photo_category = browser.post(
+        f"{BASE_URL}/app/categories", allow_redirects=False,
+        data={"club_id": club_id, "title": photo_category_title,
+              "parent_id": "", "standard_asset_id": "",
+              "csrf_token": csrf},
+        files={"standard_file": ("standard.png", png, "image/png")})
+    check("a category is created with a standard photo through the web form",
+          created_photo_category.status_code == 303
+          and "ok=category_created"
+          in created_photo_category.headers.get("location", ""),
+          f"{created_photo_category.status_code} "
+          f"{created_photo_category.headers.get('location')}")
+    photo_category_id = int(parse_qs(urlparse(
+        created_photo_category.headers.get("location", "")).query
+    ).get("category_id", ["0"])[0])
+    photo_categories = api.get(f"{BASE_URL}/api/categories/", headers=auth).json()
+    photo_category = next(
+        (c for c in photo_categories if c["id"] == photo_category_id), None)
+    standard_asset_id = (photo_category or {}).get("standard_asset_id")
+    check("the category standard photo is stored",
+          bool(standard_asset_id), photo_category)
+    category_page = browser.get(
+        f"{BASE_URL}/app/categories", params={"category_id": photo_category_id})
+    check("the category page shows its own standard photo",
+          "Своё фото" in category_page.text, category_page.text[:400])
+
+    std_item_name = f"Фото-палатка-{STAMP}"
+    created_std_item = browser.post(
+        f"{BASE_URL}/app/items", allow_redirects=False, data={
+            "name": std_item_name, "category_id": photo_category_id,
+            "storage_id": storage1["id"], "status": "available",
+            "serial_number": f"PHOTO-SN-{STAMP}", "csrf_token": csrf})
+    check("an item is created in the photo category through the web form",
+          created_std_item.status_code == 303
+          and "ok=item_created" in created_std_item.headers.get("location", ""),
+          f"{created_std_item.status_code} "
+          f"{created_std_item.headers.get('location')}")
+    std_item = next(
+        (i for i in api.get(f"{BASE_URL}/api/items/", headers=auth).json()
+         if i["name"] == std_item_name), None)
+    std_item_id = (std_item or {}).get("id", 0)
+    std_photos = api.get(
+        f"{BASE_URL}/api/item-photos/item/{std_item_id}", headers=auth).json()
+    check("a new item gets the standard photo",
+          len(std_photos) == 1
+          and std_photos[0]["asset_id"] == standard_asset_id, std_photos)
+
+    std_card = browser.get(f"{BASE_URL}/app/items/{std_item_id}")
+    check("the item card marks the standard photo",
+          "Стандартное фото" in std_card.text
+          and "Добавить из библиотеки клуба" in std_card.text,
+          std_card.text[:400])
+    check("the library proxy serves the standard photo",
+          browser.get(
+              f"{BASE_URL}/app/media-assets/{standard_asset_id}/file"
+          ).status_code == 200)
+
+    second_upload = browser.post(
+        f"{BASE_URL}/app/items/{std_item_id}/photos", allow_redirects=False,
+        data={"csrf_token": csrf},
+        files={"file": ("library.png", png, "image/png")})
+    check("a web upload adds a photo to the club library",
+          second_upload.status_code == 303
+          and "ok=photo_added" in second_upload.headers.get("location", ""),
+          second_upload.headers.get("location"))
+    std_photos = api.get(
+        f"{BASE_URL}/api/item-photos/item/{std_item_id}", headers=auth).json()
+    library_photo = next(
+        (p for p in std_photos if p["asset_id"] != standard_asset_id), None)
+    check("the uploaded photo has a library asset",
+          library_photo is not None, std_photos)
+
+    second_item = api.post(f"{BASE_URL}/api/items/", headers=auth, json={
+        "name": f"Фото-палатка-2-{STAMP}",
+        "category_id": photo_category_id,
+        "storage_id": storage1["id"]}).json()
+    attached_library = browser.post(
+        f"{BASE_URL}/app/items/{second_item['id']}/photos/from-asset",
+        allow_redirects=False,
+        data={"asset_id": library_photo["asset_id"], "csrf_token": csrf})
+    check("a library photo is attached from the item card",
+          attached_library.status_code == 303
+          and "ok=photo_attached"
+          in attached_library.headers.get("location", ""),
+          f"{attached_library.status_code} "
+          f"{attached_library.headers.get('location')}")
+    second_photos = api.get(
+        f"{BASE_URL}/api/item-photos/item/{second_item['id']}",
+        headers=auth).json()
+    check("both the standard and the chosen library photo are on the item",
+          {p["asset_id"] for p in second_photos}
+          == {standard_asset_id, library_photo["asset_id"]}, second_photos)
+
+    changed_standard = browser.post(
+        f"{BASE_URL}/app/categories/{photo_category_id}/standard-photo",
+        allow_redirects=False,
+        data={"asset_id": library_photo["asset_id"], "csrf_token": csrf})
+    check("the category standard is changed through the web form",
+          changed_standard.status_code == 303
+          and "ok=category_photo_saved"
+          in changed_standard.headers.get("location", ""),
+          changed_standard.headers.get("location"))
+    photo_categories = api.get(f"{BASE_URL}/api/categories/", headers=auth).json()
+    photo_category = next(
+        c for c in photo_categories if c["id"] == photo_category_id)
+    check("the changed standard is stored",
+          photo_category["standard_asset_id"] == library_photo["asset_id"],
+          photo_category)
+
+    cleared_standard = browser.post(
+        f"{BASE_URL}/app/categories/{photo_category_id}/standard-photo",
+        allow_redirects=False,
+        data={"clear": "1", "csrf_token": csrf})
+    check("the category standard is cleared through the web form",
+          cleared_standard.status_code == 303
+          and "ok=category_photo_saved"
+          in cleared_standard.headers.get("location", ""),
+          cleared_standard.headers.get("location"))
+    photo_categories = api.get(f"{BASE_URL}/api/categories/", headers=auth).json()
+    photo_category = next(
+        c for c in photo_categories if c["id"] == photo_category_id)
+    check("the cleared standard is gone",
+          photo_category["standard_asset_id"] is None, photo_category)
+
     # ---------- 9c. Overdue highlighting and exports ----------
     overdue_issue = browser.post(
         f"{BASE_URL}/app/distributions", allow_redirects=False, data={

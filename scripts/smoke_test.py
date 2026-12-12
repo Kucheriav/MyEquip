@@ -1139,6 +1139,320 @@ check(
 expect("the item with history still exists",
        requests.get(f"{BASE_URL}/items/{item_id}", headers=auth).status_code == 200)
 
+# ============ 15c. Shared photo library and category standards ============
+def upload_library_photo(auth_headers, filename, photo_club_id=None):
+    return requests.post(
+        f"{BASE_URL}/media-assets/", headers=auth_headers,
+        data={"club_id": photo_club_id or club_id},
+        files={"file": (filename, PNG_1PX, "image/png")},
+    )
+
+
+std_asset = check(
+    "leader uploads a photo to the club library",
+    upload_library_photo(auth, "standard.png"),
+    201,
+)
+sk_asset = check(
+    "storekeeper uploads a photo to the club library",
+    upload_library_photo(sk_auth, "storekeeper.png"),
+    201,
+)
+library = requests.get(
+    f"{BASE_URL}/media-assets/", headers=auth, params={"limit": 1000}).json()
+expect("the library lists the uploaded photos",
+       {std_asset["id"], sk_asset["id"]} <= {a["id"] for a in library}, library)
+library_file = requests.get(
+    f"{BASE_URL}/media-assets/{std_asset['id']}/file", headers=auth)
+expect("a library photo is served through the API",
+       library_file.status_code == 200
+       and library_file.content[:8] == b"\x89PNG\r\n\x1a\n",
+       library_file.status_code)
+expect(
+    "a foreign leader cannot read a library photo",
+    requests.get(f"{BASE_URL}/media-assets/{std_asset['id']}/file",
+                 headers=foreign_auth).status_code == 403,
+)
+
+photo_category = check(
+    "create a category with a standard photo",
+    requests.post(f"{BASE_URL}/categories/", headers=auth, json={
+        "title": f"photo-cat-{stamp}", "club_id": club_id,
+        "standard_asset_id": std_asset["id"]}),
+    201,
+)
+expect("the category stores its standard photo",
+       photo_category["standard_asset_id"] == std_asset["id"], photo_category)
+check(
+    "a storekeeper cannot change the category standard",
+    requests.put(f"{BASE_URL}/categories/{photo_category['id']}",
+                 headers=sk_auth,
+                 json={"standard_asset_id": sk_asset["id"]}),
+    403,
+)
+
+club2_category = check(
+    "create a category in the second club",
+    requests.post(f"{BASE_URL}/categories/", headers=auth, json={
+        "title": f"photo-club2-{stamp}", "club_id": club2_id}),
+    201,
+)
+check(
+    "a standard photo of another club is rejected",
+    requests.put(f"{BASE_URL}/categories/{club2_category['id']}",
+                 headers=auth,
+                 json={"standard_asset_id": std_asset["id"]}),
+    400,
+)
+
+# The standard is attached at creation time only; inheritance follows the
+# nearest parent that has a photo.
+parent_category = check(
+    "create a photo parent category",
+    requests.post(f"{BASE_URL}/categories/", headers=auth, json={
+        "title": f"photo-parent-{stamp}", "club_id": club_id}),
+    201,
+)
+child_category = check(
+    "create a photo subcategory",
+    requests.post(f"{BASE_URL}/categories/", headers=auth, json={
+        "title": f"photo-child-{stamp}", "club_id": club_id,
+        "parent_id": parent_category["id"]}),
+    201,
+)
+old_child_item = check(
+    "create a subcategory item before any standard is set",
+    requests.post(f"{BASE_URL}/items/", headers=auth, json={
+        "name": f"photo-old-{stamp}", "category_id": child_category["id"],
+        "storage_id": storage_id}),
+    201,
+)
+check(
+    "the parent standard photo is saved",
+    requests.put(f"{BASE_URL}/categories/{parent_category['id']}",
+                 headers=auth,
+                 json={"standard_asset_id": std_asset["id"]}),
+    200,
+)
+old_photos = requests.get(
+    f"{BASE_URL}/item-photos/item/{old_child_item['id']}",
+    headers=auth).json()
+expect("setting a standard does not change existing items", old_photos == [],
+       old_photos)
+
+inherited_item = check(
+    "create an item in the subcategory",
+    requests.post(f"{BASE_URL}/items/", headers=auth, json={
+        "name": f"photo-inherited-{stamp}",
+        "category_id": child_category["id"], "storage_id": storage_id}),
+    201,
+)
+inherited_photos = requests.get(
+    f"{BASE_URL}/item-photos/item/{inherited_item['id']}",
+    headers=auth).json()
+expect("a new item inherits the parent standard photo",
+       len(inherited_photos) == 1
+       and inherited_photos[0]["asset_id"] == std_asset["id"],
+       inherited_photos)
+
+check(
+    "override the standard on the subcategory",
+    requests.put(f"{BASE_URL}/categories/{child_category['id']}",
+                 headers=auth,
+                 json={"standard_asset_id": sk_asset["id"]}),
+    200,
+)
+overridden_item = check(
+    "create an item after the subcategory override",
+    requests.post(f"{BASE_URL}/items/", headers=auth, json={
+        "name": f"photo-overridden-{stamp}",
+        "category_id": child_category["id"], "storage_id": storage_id}),
+    201,
+)
+overridden_photos = requests.get(
+    f"{BASE_URL}/item-photos/item/{overridden_item['id']}",
+    headers=auth).json()
+expect("a new item uses the subcategory's own standard",
+       overridden_photos
+       and overridden_photos[0]["asset_id"] == sk_asset["id"],
+       overridden_photos)
+
+check(
+    "clear the subcategory standard",
+    requests.put(f"{BASE_URL}/categories/{child_category['id']}",
+                 headers=auth, json={"standard_asset_id": None}),
+    200,
+)
+cleared_item = check(
+    "create an item after clearing the subcategory standard",
+    requests.post(f"{BASE_URL}/items/", headers=auth, json={
+        "name": f"photo-cleared-{stamp}", "category_id": child_category["id"],
+        "storage_id": storage_id}),
+    201,
+)
+cleared_photos = requests.get(
+    f"{BASE_URL}/item-photos/item/{cleared_item['id']}",
+    headers=auth).json()
+expect("after clearing, a new item inherits the parent again",
+       cleared_photos and cleared_photos[0]["asset_id"] == std_asset["id"],
+       cleared_photos)
+
+# A batch in a category with a standard photo gets it on every unit.
+std_batch = check(
+    "create a batch in a category with a standard photo",
+    requests.post(f"{BASE_URL}/items/batch", headers=auth, json={"items": [
+        {"name": f"photo-batch-{stamp}-1",
+         "category_id": photo_category["id"], "storage_id": storage_id},
+        {"name": f"photo-batch-{stamp}-2",
+         "category_id": photo_category["id"], "storage_id": storage_id},
+    ]}),
+    201,
+)
+for unit in std_batch:
+    batch_photos = requests.get(
+        f"{BASE_URL}/item-photos/item/{unit['id']}", headers=auth).json()
+    expect(f"batch unit {unit['id']} gets the standard photo",
+           len(batch_photos) == 1
+           and batch_photos[0]["asset_id"] == std_asset["id"],
+           batch_photos)
+
+# Attaching a library photo reuses the file, and copies share it.
+attach_item = check(
+    "create an item for attaching library photos",
+    requests.post(f"{BASE_URL}/items/", headers=auth, json={
+        "name": f"photo-attach-{stamp}",
+        "category_id": photo_category["id"], "storage_id": storage_id}),
+    201,
+)
+check(
+    "attach an existing library photo to the item",
+    requests.post(
+        f"{BASE_URL}/item-photos/item/{attach_item['id']}/from-asset",
+        headers=auth, json={"asset_id": sk_asset["id"]}),
+    201,
+)
+check(
+    "the same library photo cannot be attached twice",
+    requests.post(
+        f"{BASE_URL}/item-photos/item/{attach_item['id']}/from-asset",
+        headers=auth, json={"asset_id": sk_asset["id"]}),
+    400,
+)
+attached_photos = requests.get(
+    f"{BASE_URL}/item-photos/item/{attach_item['id']}", headers=auth).json()
+expect("the item has the standard and the library photo",
+       {p["asset_id"] for p in attached_photos}
+       == {std_asset["id"], sk_asset["id"]}, attached_photos)
+
+assets_before = len(requests.get(
+    f"{BASE_URL}/media-assets/", headers=auth,
+    params={"limit": 1000}).json())
+attachment_copies = check(
+    "duplicate an item with library photos",
+    requests.post(f"{BASE_URL}/items/{attach_item['id']}/duplicate",
+                  headers=auth, json={"quantity": 2}),
+    201,
+)
+assets_after = len(requests.get(
+    f"{BASE_URL}/media-assets/", headers=auth,
+    params={"limit": 1000}).json())
+expect("duplication reuses the library files", assets_after == assets_before,
+       f"{assets_before} -> {assets_after}")
+for copy in attachment_copies:
+    copy_photos = requests.get(
+        f"{BASE_URL}/item-photos/item/{copy['id']}", headers=auth).json()
+    expect(f"copy {copy['id']} references both library photos",
+           {p["asset_id"] for p in copy_photos}
+           == {std_asset["id"], sk_asset["id"]}, copy_photos)
+check(
+    "delete one copy that shares library photos",
+    requests.delete(
+        f"{BASE_URL}/items/{attachment_copies[0]['id']}", headers=auth),
+    204,
+)
+expect(
+    "a shared library photo survives while other copies use it",
+    requests.get(f"{BASE_URL}/media-assets/{sk_asset['id']}/file",
+                 headers=auth).status_code == 200,
+)
+
+# A library file is removed only after its last user is gone.
+temp_asset = check(
+    "upload a photo for the deletion test",
+    upload_library_photo(auth, "temporary.png"),
+    201,
+)
+temp_items = []
+for suffix in ("one", "two"):
+    item = check(
+        f"create a deletion-test item ({suffix})",
+        requests.post(f"{BASE_URL}/items/", headers=auth, json={
+            "name": f"photo-temp-{suffix}-{stamp}",
+            "category_id": photo_category["id"], "storage_id": storage_id}),
+        201,
+    )
+    check(
+        f"attach the temporary photo ({suffix})",
+        requests.post(
+            f"{BASE_URL}/item-photos/item/{item['id']}/from-asset",
+            headers=auth, json={"asset_id": temp_asset["id"]}),
+        201,
+    )
+    temp_items.append(item)
+check(
+    "delete the first user of the temporary photo",
+    requests.delete(f"{BASE_URL}/items/{temp_items[0]['id']}", headers=auth),
+    204,
+)
+expect(
+    "the temporary photo survives its first user",
+    requests.get(f"{BASE_URL}/media-assets/{temp_asset['id']}/file",
+                 headers=auth).status_code == 200,
+)
+check(
+    "delete the last user of the temporary photo",
+    requests.delete(f"{BASE_URL}/items/{temp_items[1]['id']}", headers=auth),
+    204,
+)
+expect(
+    "the temporary photo is pruned after its last user",
+    requests.get(f"{BASE_URL}/media-assets/{temp_asset['id']}/file",
+                 headers=auth).status_code == 404,
+)
+
+# A source without photos copies the category standard instead.
+bare_category = check(
+    "create a category for a photo-less source",
+    requests.post(f"{BASE_URL}/categories/", headers=auth, json={
+        "title": f"photo-bare-{stamp}", "club_id": club_id}),
+    201,
+)
+bare_item = check(
+    "create a photo-less source item",
+    requests.post(f"{BASE_URL}/items/", headers=auth, json={
+        "name": f"photo-bare-{stamp}", "category_id": bare_category["id"],
+        "storage_id": storage_id}),
+    201,
+)
+check(
+    "set a standard on the photo-less category",
+    requests.put(f"{BASE_URL}/categories/{bare_category['id']}", headers=auth,
+                 json={"standard_asset_id": std_asset["id"]}),
+    200,
+)
+bare_copies = check(
+    "duplicate a source that has no photos",
+    requests.post(f"{BASE_URL}/items/{bare_item['id']}/duplicate",
+                  headers=auth, json={"quantity": 1}),
+    201,
+)
+bare_copy_photos = requests.get(
+    f"{BASE_URL}/item-photos/item/{bare_copies[0]['id']}", headers=auth).json()
+expect("a copy without source photos gets the standard photo",
+       len(bare_copy_photos) == 1
+       and bare_copy_photos[0]["asset_id"] == std_asset["id"],
+       bare_copy_photos)
+
 # ============ 16. Access control & misc ============
 check("anonymous read rejected with 401", requests.get(f"{BASE_URL}/clubs"), 401)
 check("wrong password rejected with 401", login(leader_phone, "wrong"), 401)
