@@ -14,9 +14,10 @@ from app.schemas.item_schema import (
 )
 from app.dependencies import require_auth
 from app.models import (
-    Breakdown, Distribution, Item, ItemParameterValue, ItemPhoto, Transfer, User,
+    Breakdown, Distribution, Item, ItemParameterValue, ItemPhoto, MediaAsset,
+    Transfer, User,
 )
-from app.services import access_service, photo_service
+from app.services import access_service, media_service, photo_service
 
 router = APIRouter(prefix="/api/items", tags=["items"], dependencies=[Depends(require_auth)])
 item_crud = ItemCRUD()
@@ -181,6 +182,11 @@ def create_item(
 
     db_item = Item(club_id=club_id, **_clean_item_data(item))
     db.add(db_item)
+    db.flush()
+    # A new unit starts with the standard photo of its category (its own or
+    # inherited from the nearest parent). Older items keep their photos.
+    media_service.attach_standard_photos(
+        db, [db_item], getattr(current_user, "id", None))
     db.commit()
     db.refresh(db_item)
     return db_item
@@ -226,6 +232,9 @@ def create_items_batch(
 
     db.add_all(prepared)
     try:
+        db.flush()
+        media_service.attach_standard_photos(
+            db, prepared, getattr(current_user, "id", None))
         db.commit()
     except IntegrityError:
         # Covers a race with another request that took the same serial
@@ -266,27 +275,58 @@ def duplicate_item(
         .all()
     )
 
-    photos = []
     source_photos = (
         db.query(ItemPhoto)
         .filter(ItemPhoto.item_id == source.id)
         .order_by(ItemPhoto.id)
         .all()
     )
-    for photo in source_photos:
-        try:
-            data = photo_service.photo_path(photo.file_path).read_bytes()
-        except OSError:
-            continue
-        detected = photo_service.detect_image(data)
-        if detected is None:
-            continue
-        extension, content_type = detected
-        photos.append((photo, data, extension, content_type))
 
     created: list[Item] = []
+    photos: list[MediaAsset] = []
     written_paths: list[str] = []
     try:
+        seen_assets: set[int] = set()
+        for photo in source_photos:
+            if photo.asset_id is not None:
+                # A library photo is shared: every copy just references it.
+                asset = (
+                    db.query(MediaAsset)
+                    .filter(MediaAsset.id == photo.asset_id)
+                    .first()
+                )
+                if asset is not None and asset.id not in seen_assets:
+                    seen_assets.add(asset.id)
+                    photos.append(asset)
+                continue
+
+            # A legacy photo has no library row yet. Copy the file once so
+            # the copies do not depend on the source unit staying alive.
+            try:
+                data = photo_service.photo_path(photo.file_path).read_bytes()
+            except OSError:
+                continue
+            detected = photo_service.detect_image(data)
+            if detected is None:
+                continue
+            extension, content_type = detected
+            asset = media_service.create_asset(
+                db,
+                source.club_id,
+                data,
+                extension,
+                content_type,
+                photo.original_name,
+                getattr(current_user, "id", None),
+            )
+            written_paths.append(asset.file_path)
+            photos.append(asset)
+
+        standard = (
+            None if photos
+            else media_service.effective_standard_asset(db, source.category_id)
+        )
+
         for name in names:
             copy = Item(
                 name=name,
@@ -308,24 +348,19 @@ def duplicate_item(
                     custom_value=value.custom_value,
                 ))
 
-            for photo, data, extension, content_type in photos:
-                relative_path = photo_service.save_photo(
-                    copy.id, data, extension)
-                written_paths.append(relative_path)
-                db.add(ItemPhoto(
-                    item_id=copy.id,
-                    file_path=relative_path,
-                    original_name=photo.original_name,
-                    content_type=content_type,
-                    size=len(data),
-                    uploaded_by=getattr(current_user, "id", None),
-                ))
+            for asset in photos:
+                media_service.attach_asset_to_item(
+                    db, copy.id, asset, getattr(current_user, "id", None))
+            if not photos and standard is not None:
+                media_service.attach_asset_to_item(
+                    db, copy.id, standard, getattr(current_user, "id", None))
 
             created.append(copy)
         db.commit()
     except Exception:
         db.rollback()
-        # The files were written before the commit; do not leave orphans.
+        # The copied files were written before the commit; do not leave
+        # orphans when the transaction fails.
         photo_service.unlink(written_paths)
         raise
 
@@ -476,11 +511,27 @@ def delete_item(
             status_code=400,
             detail="Item has history and cannot be deleted",
         )
-    relative_paths = [
-        photo.file_path
-        for photo in db.query(ItemPhoto).filter(ItemPhoto.item_id == item_id).all()
+    photos = (
+        db.query(ItemPhoto).filter(ItemPhoto.item_id == item_id).all()
+    )
+    asset_ids = {
+        photo.asset_id for photo in photos if photo.asset_id is not None
+    }
+    legacy_paths = [
+        photo.file_path for photo in photos if photo.asset_id is None
     ]
     if not item_crud.delete(db, item_id):
         raise HTTPException(status_code=404, detail="Item not found")
-    photo_service.unlink(relative_paths)
+
+    # Library files are shared, so they are deleted only when the removed
+    # item was their last user. The bundled category standard photo stays.
+    pruned_paths: list[str] = []
+    for asset_id in asset_ids:
+        path = media_service.prune_asset(db, asset_id)
+        if path is not None:
+            pruned_paths.append(path)
+    if pruned_paths:
+        db.commit()
+
+    photo_service.unlink(legacy_paths + pruned_paths)
     return None

@@ -12,9 +12,9 @@ from typing import List
 
 from app.database import get_db
 from app.dependencies import require_auth
-from app.models import Item, ItemPhoto, User
-from app.schemas.item_photo_schema import ItemPhotoResponse
-from app.services import access_service, photo_service
+from app.models import Item, ItemPhoto, MediaAsset, User
+from app.schemas.item_photo_schema import AttachAssetRequest, ItemPhotoResponse
+from app.services import access_service, media_service, photo_service
 
 router = APIRouter(
     prefix="/api/item-photos", tags=["item-photos"],
@@ -36,6 +36,13 @@ def _visible_photo(db: Session, current_user: User | None, photo_id: int) -> Ite
         raise HTTPException(status_code=404, detail="Photo not found")
     _visible_item(db, current_user, photo.item_id)
     return photo
+
+
+def _ensure_photo_room(db: Session, item_id: int) -> None:
+    existing = db.query(ItemPhoto).filter(ItemPhoto.item_id == item_id).count()
+    if existing >= photo_service.max_per_item():
+        raise HTTPException(
+            status_code=400, detail="Too many photos for this item")
 
 
 @router.get("/covers")
@@ -81,7 +88,7 @@ async def upload_photo(
     db: Session = Depends(get_db),
 ):
     """Attach a JPEG, PNG or WebP image to an item."""
-    _visible_item(db, current_user, item_id)
+    item = _visible_item(db, current_user, item_id)
 
     limit = photo_service.max_photo_bytes()
     data = await file.read(limit + 1)
@@ -98,30 +105,73 @@ async def upload_photo(
         )
     extension, content_type = detected
 
-    existing = (
-        db.query(ItemPhoto).filter(ItemPhoto.item_id == item_id).count()
-    )
-    if existing >= photo_service.max_per_item():
-        raise HTTPException(
-            status_code=400, detail="Too many photos for this item")
+    _ensure_photo_room(db, item_id)
 
-    relative_path = photo_service.save_photo(item_id, data, extension)
+    asset = None
     try:
-        photo = ItemPhoto(
-            item_id=item_id,
-            file_path=relative_path,
-            original_name=(file.filename or "")[:255] or None,
-            content_type=content_type,
-            size=len(data),
-            uploaded_by=getattr(current_user, "id", None),
+        asset = media_service.create_asset(
+            db,
+            item.club_id,
+            data,
+            extension,
+            content_type,
+            file.filename,
+            getattr(current_user, "id", None),
         )
-        db.add(photo)
+        photo = media_service.attach_asset_to_item(
+            db, item_id, asset, getattr(current_user, "id", None))
         db.commit()
         db.refresh(photo)
     except Exception:
         db.rollback()
-        photo_service.unlink([relative_path])
+        if asset is not None:
+            photo_service.unlink([asset.file_path])
         raise
+    return photo
+
+
+@router.post(
+    "/item/{item_id}/from-asset",
+    response_model=ItemPhotoResponse,
+    status_code=201,
+)
+def attach_photo_from_asset(
+    item_id: int,
+    payload: AttachAssetRequest,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Attach an already uploaded library photo to an item.
+
+    The file is reused, not copied: the same image can illustrate many
+    items and be the standard photo of a category at the same time.
+    """
+    item = _visible_item(db, current_user, item_id)
+    asset = db.query(MediaAsset).filter(
+        MediaAsset.id == payload.asset_id).first()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    if asset.club_id != item.club_id:
+        raise HTTPException(
+            status_code=400, detail="The photo belongs to another club")
+
+    duplicate = (
+        db.query(ItemPhoto)
+        .filter(
+            ItemPhoto.item_id == item_id,
+            ItemPhoto.asset_id == asset.id,
+        )
+        .first()
+    )
+    if duplicate:
+        raise HTTPException(
+            status_code=400, detail="This photo is already on the item")
+
+    _ensure_photo_room(db, item_id)
+    photo = media_service.attach_asset_to_item(
+        db, item_id, asset, getattr(current_user, "id", None))
+    db.commit()
+    db.refresh(photo)
     return photo
 
 
@@ -154,8 +204,18 @@ def delete_photo(
 ):
     """Remove a photo (staff of the item's club)."""
     photo = _visible_photo(db, current_user, photo_id)
-    relative_path = photo.file_path
+    asset_id = photo.asset_id
+    legacy_path = photo.file_path if asset_id is None else None
+
     db.delete(photo)
+    # Let the usage check see the removed row; SessionLocal has autoflush
+    # disabled, so an explicit flush is required here.
+    db.flush()
+    pruned_path = media_service.prune_asset(db, asset_id)
     db.commit()
-    photo_service.unlink([relative_path])
+
+    if pruned_path is not None:
+        photo_service.unlink([pruned_path])
+    elif legacy_path is not None:
+        photo_service.unlink([legacy_path])
     return None

@@ -13,6 +13,7 @@ class ItemPhotoResponse(BaseModel):
 
     id: int
     item_id: int
+    asset_id: Optional[int] = None
     original_name: Optional[str] = None
     content_type: str
     size: int
@@ -21,3 +22,9 @@ class ItemPhotoResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class AttachAssetRequest(BaseModel):
+    """Attach a photo that already lives in the club library."""
+
+    asset_id: int
