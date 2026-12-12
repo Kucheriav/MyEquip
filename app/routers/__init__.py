@@ -12,6 +12,7 @@ from app.routers import (
     transfer_router,
     auth_router,
     item_photo_router,
+    media_asset_router,
 )
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "storage_router",
     "item_router",
     "item_photo_router",
+    "media_asset_router",
     "distribution_router",
     "breakdown_router",
     "item_parameter_value_router",

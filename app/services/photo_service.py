@@ -1,9 +1,10 @@
 """Equipment photo files on disk.
 
-The database stores only the relative path (``items/<item_id>/<name>``);
-all files live under ``DATA_DIR/uploads``. Keeping the two apart makes a
-backup of the data folder self-contained and lets the folder move between
-machines without touching the database.
+The database stores only the relative path (``assets/<club_id>/<name>`` for
+the shared library, ``items/<item_id>/<name>`` for files written before the
+library existed); all files live under ``DATA_DIR/uploads``. Keeping the two
+apart makes a backup of the data folder self-contained and lets the folder
+move between machines without touching the database.
 
 Only real images are accepted: the content type sent by the browser is
 easy to fake, so the first bytes are checked against the JPEG, PNG and
@@ -41,10 +42,6 @@ def uploads_root() -> Path:
     return path / "uploads"
 
 
-def item_dir(item_id: int) -> Path:
-    return uploads_root() / "items" / str(item_id)
-
-
 def max_photo_bytes() -> int:
     return max(1, config.PHOTO_MAX_MB) * 1024 * 1024
 
@@ -59,13 +56,17 @@ def detect_image(data: bytes) -> Optional[tuple[str, str]]:
     return None
 
 
-def save_photo(item_id: int, data: bytes, extension: str) -> str:
-    """Write the file and return its path relative to the uploads root."""
-    directory = item_dir(item_id)
+def asset_dir(club_id: int) -> Path:
+    return uploads_root() / "assets" / str(club_id)
+
+
+def save_asset(club_id: int, data: bytes, extension: str) -> str:
+    """Store a shared library photo and return its relative path."""
+    directory = asset_dir(club_id)
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex}.{extension}"
     (directory / name).write_bytes(data)
-    return f"items/{item_id}/{name}"
+    return f"assets/{club_id}/{name}"
 
 
 def photo_path(relative_path: str) -> Path:
