@@ -7,13 +7,36 @@ from app.database import get_db
 from app.crud import CategoryCRUD
 from app.schemas.category_schema import CategoryCreate, CategoryUpdate, CategoryResponse
 from app.schemas.parameter_schema import ParameterResponse
-from app.services import category_parameter_service, access_service
+from app.services import category_parameter_service, access_service, media_service, photo_service
 from app.services.exceptions import BusinessRuleError
 from app.dependencies import require_auth
-from app.models import Category, User
+from app.models import Category, MediaAsset, User
 
 router = APIRouter(prefix="/api/categories", tags=["categories"], dependencies=[Depends(require_auth)])
 category_crud = CategoryCRUD()
+
+
+def _standard_asset(
+    db: Session, asset_id: int, club_id: int
+) -> MediaAsset:
+    """The chosen standard photo must exist and belong to the same club."""
+    asset = db.query(MediaAsset).filter(MediaAsset.id == asset_id).first()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    if asset.club_id != club_id:
+        raise HTTPException(
+            status_code=400,
+            detail="The standard photo belongs to another club",
+        )
+    return asset
+
+
+def _prune_standard(db: Session, asset_id: int | None) -> None:
+    """Remove a standard photo that no item or category uses any more."""
+    path = media_service.prune_asset(db, asset_id)
+    if path is not None:
+        db.commit()
+        photo_service.unlink([path])
 
 
 def _get_visible_category(db: Session, current_user: User | None, category_id: int) -> Category:
@@ -38,6 +61,8 @@ def create_category(
             raise HTTPException(status_code=404, detail="Parent category not found")
         if parent.club_id != category.club_id:
             raise HTTPException(status_code=400, detail="Parent category belongs to another club")
+    if category.standard_asset_id is not None:
+        _standard_asset(db, category.standard_asset_id, category.club_id)
     return category_crud.create(db, obj_in=category)
 
 
@@ -109,7 +134,17 @@ def update_category(
             raise HTTPException(status_code=400, detail="Parent category belongs to another club")
         if parent.id == category_id:
             raise HTTPException(status_code=400, detail="A category cannot be its own parent")
-    return category_crud.update(db, db_obj=db_category, obj_in=category_update)
+
+    data = category_update.model_dump(exclude_unset=True)
+    if data.get("standard_asset_id") is not None:
+        _standard_asset(
+            db, data["standard_asset_id"], db_category.club_id)
+
+    previous_standard = db_category.standard_asset_id
+    updated = category_crud.update(db, db_obj=db_category, obj_in=category_update)
+    if previous_standard and previous_standard != updated.standard_asset_id:
+        _prune_standard(db, previous_standard)
+    return updated
 
 
 @router.delete("/{category_id}", status_code=204)
@@ -121,8 +156,11 @@ def delete_category(
     """Delete category (leader of the club only)"""
     db_category = _get_visible_category(db, current_user, category_id)
     access_service.ensure_leader(db, current_user, db_category.club_id)
+    previous_standard = db_category.standard_asset_id
     if not category_crud.delete(db, category_id):
         raise HTTPException(status_code=404, detail="Category not found")
+    if previous_standard:
+        _prune_standard(db, previous_standard)
     return None
 
 
