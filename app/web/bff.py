@@ -151,6 +151,14 @@ MESSAGES = {
     "Role must be 'storekeeper' or 'tourist'": "Роль должна быть «завхоз» или «турист»",
     "Photo not found": "Фото не найдено",
     "Photo file not found": "Файл фото не найден",
+    "The standard photo belongs to another club":
+        "Стандартное фото принадлежит другому клубу",
+    "The photo belongs to another club": "Фото принадлежит другому клубу",
+    "This photo is already on the item": "Это фото уже добавлено к вещи",
+    "Category not found": "Категория не найдена",
+    "Parent category not found": "Родительская категория не найдена",
+    "A category cannot be its own parent":
+        "Категория не может быть родителем самой себе",
     "The file is empty": "Файл пуст",
     "Photo is too large": "Фото слишком большое",
     "Only JPEG, PNG and WebP images are supported":

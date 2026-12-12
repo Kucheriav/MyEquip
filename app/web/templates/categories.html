@@ -6,7 +6,7 @@
 {% if clubs %}
 <div class="card">
   <h2>Добавить категорию</h2>
-  <form method="post" action="/app/categories" class="grid">
+  <form method="post" action="/app/categories" enctype="multipart/form-data" class="grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <label class="field">
@@ -33,6 +33,26 @@
       </select>
     </label>
 
+    <label class="field">
+      <span>Стандартное фото из библиотеки</span>
+      <select name="standard_asset_id">
+        <option value="">Нет / наследовать от родителя</option>
+        {% for asset in library_assets %}
+        <option value="{{ asset.id }}">#{{ asset.id }} · {{ asset.original_name or 'фото' }} ({{ club_names.get(asset.club_id, '') }})</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="field">
+      <span>…или загрузить новое фото</span>
+      <input type="file" name="standard_file" accept="image/jpeg,image/png,image/webp">
+      <span class="hint">
+        Файл применяется вместо выбранного фото. Новым вещам этой категории
+        стандартное фото добавляется автоматически; подкатегории наследуют
+        фото ближайшего родителя.
+      </span>
+    </label>
+
     <button type="submit">Добавить категорию</button>
   </form>
 </div>
@@ -49,7 +69,7 @@
   <div class="scroll">
     <table>
       <thead>
-        <tr><th>ID</th><th>Название</th><th>Клуб</th><th>Родитель</th><th></th></tr>
+        <tr><th>ID</th><th>Название</th><th>Клуб</th><th>Родитель</th><th>Стандартное фото</th><th></th></tr>
       </thead>
       <tbody>
         {% for category in rows %}
@@ -58,6 +78,18 @@
           <td>{{ category.title }}</td>
           <td>{{ category.club_name }}</td>
           <td>{{ category.parent_title }}</td>
+          <td>
+            {% if category.standard_asset %}
+            <a href="/app/media-assets/{{ category.standard_asset.id }}/file"
+               target="_blank" rel="noopener">
+              <img class="thumb"
+                   src="/app/media-assets/{{ category.standard_asset.id }}/file"
+                   alt="Стандартное фото «{{ category.title }}»" loading="lazy">
+            </a>
+            {% else %}
+            <span class="hint">—</span>
+            {% endif %}
+          </td>
           <td>
             <a class="button secondary" href="/app/categories?category_id={{ category.id }}">Свойства</a>
           </td>
@@ -72,6 +104,73 @@
 </div>
 
 {% if selected_category_id %}
+<div class="card">
+  <h2>Стандартное фото категории «{{ selected_title }}»</h2>
+  {% if selected_standard %}
+  <div class="photo-grid">
+    <figure>
+      <a href="/app/media-assets/{{ selected_standard.id }}/file"
+         target="_blank" rel="noopener">
+        <img src="/app/media-assets/{{ selected_standard.id }}/file"
+             alt="Стандартное фото категории «{{ selected_title }}»" loading="lazy">
+      </a>
+      <figcaption>
+        {% if selected_has_own_standard %}
+        <span class="badge available">Своё фото</span>
+        {% else %}
+        <span class="badge">Унаследовано от «{{ selected_standard_owner }}»</span>
+        {% endif %}
+        <span class="hint">{{ selected_standard.original_name or 'фото' }}</span>
+      </figcaption>
+    </figure>
+  </div>
+  {% else %}
+  <p class="empty">Стандартного фото нет — новые вещи этой категории будут без фото.</p>
+  {% endif %}
+
+  {% if selected_club_id in led_ids %}
+  <form method="post"
+        action="/app/categories/{{ selected_category_id }}/standard-photo"
+        enctype="multipart/form-data" class="grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label class="field">
+      <span>Фото из библиотеки клуба</span>
+      <select name="asset_id">
+        <option value="">Не менять</option>
+        {% for asset in library_assets %}
+        {% if asset.club_id == selected_club_id %}
+        <option value="{{ asset.id }}">#{{ asset.id }} · {{ asset.original_name or 'фото' }}</option>
+        {% endif %}
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="field">
+      <span>…или загрузить новое</span>
+      <input type="file" name="file" accept="image/jpeg,image/png,image/webp">
+    </label>
+
+    <div class="grid wide">
+      <button type="submit">Сохранить фото</button>
+      {% if selected_has_own_standard %}
+      <button type="submit" name="clear" value="1" class="danger"
+              onclick="return confirm('Убрать своё стандартное фото? Категория начнёт наследовать фото родителя.')">
+        Убрать своё фото
+      </button>
+      {% endif %}
+    </div>
+    <p class="hint wide">
+      Фото применяется только к новым вещам и партиям. Уже созданным вещам
+      его можно добавить из библиотеки на карточке. Загруженный файл
+      заменяет выбранное фото; JPEG, PNG или WebP до {{ max_photo_mb }} МБ.
+    </p>
+  </form>
+  {% else %}
+  <p class="hint">Менять стандартное фото может только руководитель клуба.</p>
+  {% endif %}
+</div>
+
 <div class="card">
   <h2>Свойства категории «{{ selected_title }}»</h2>
   <p class="hint">

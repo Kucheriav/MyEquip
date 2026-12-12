@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import Response
 
+from app.config import config
 from app.web import auth, bff
 from app.web.common import (
     PARAM_TYPES, PARAM_TYPE_LABELS, csrf_error, form_int, is_staff, led_clubs,
@@ -17,6 +19,44 @@ router = APIRouter(include_in_schema=False)
 def _led_club_list(user: dict, clubs: list) -> list:
     led_ids = set(led_clubs(user))
     return [club for club in clubs if club["id"] in led_ids]
+
+
+async def _upload_library_photo(
+    token: str, club_id: int, file: UploadFile
+) -> tuple[int, object]:
+    """Send a chosen file to the shared library and return the new asset."""
+    limit = config.PHOTO_MAX_MB * 1024 * 1024
+    if (getattr(file, "size", None) or 0) > limit:
+        return 413, {"detail": "Photo is too large"}
+    data = await file.read()
+    return await bff.post_files(
+        "/api/media-assets/",
+        token,
+        {"file": (file.filename or "photo", data,
+                  file.content_type or "application/octet-stream")},
+        data={"club_id": club_id},
+    )
+
+
+@router.get("/app/media-assets/{asset_id}/file")
+async def media_asset_file(
+    request: Request,
+    asset_id: int,
+    user: dict = Depends(auth.require_user),
+):
+    """Proxy a library image so the session cookie grants access."""
+    status, content, content_type = await bff.get_bytes(
+        f"/api/media-assets/{asset_id}/file", auth.session_token(request))
+    if status != 200:
+        return Response(status_code=status)
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 # ---------- storages ----------
@@ -166,13 +206,33 @@ async def categories_page(
     code, categories = await bff.get("/api/categories/", token)
     _, all_parameters = await bff.get("/api/parameters/", token, limit=1000)
     _, all_values = await bff.get("/api/values/", token, limit=1000)
+    _, library_assets = await bff.get(
+        "/api/media-assets/", token, limit=1000)
 
     clubs = clubs if isinstance(clubs, list) else []
     categories = categories if isinstance(categories, list) else []
     all_parameters = all_parameters if isinstance(all_parameters, list) else []
     all_values = all_values if isinstance(all_values, list) else []
+    library_assets = (
+        library_assets if isinstance(library_assets, list) else [])
     club_names = {club["id"]: club["name"] for club in clubs}
     titles = {category["id"]: category.get("title", "") for category in categories}
+    categories_by_id = {
+        category["id"]: category for category in categories}
+    assets_by_id = {asset["id"]: asset for asset in library_assets}
+
+    def effective_standard(category_id):
+        """(asset id, category id that owns it) up the parent chain."""
+        seen = set()
+        while category_id and category_id not in seen:
+            seen.add(category_id)
+            category = categories_by_id.get(category_id)
+            if category is None:
+                return None, None
+            if category.get("standard_asset_id"):
+                return category["standard_asset_id"], category["id"]
+            category_id = category.get("parent_id")
+        return None, None
 
     selected = category_id
     if selected not in titles:
@@ -181,6 +241,8 @@ async def categories_page(
         (category for category in categories if category["id"] == selected), None)
     parameters = (await _category_parameters(token, selected, all_values)
                   if selected else [])
+    selected_asset_id, selected_owner_id = effective_standard(selected)
+    selected_standard = assets_by_id.get(selected_asset_id)
 
     effective = {parameter["id"]: parameter for parameter in parameters}
     catalog = _parameter_catalog(all_parameters, all_values)
@@ -206,6 +268,8 @@ async def categories_page(
             **category,
             "club_name": club_names.get(category["club_id"], ""),
             "parent_title": titles.get(category.get("parent_id"), "") or "—",
+            "standard_asset": assets_by_id.get(
+                category.get("standard_asset_id")),
         }
         for category in categories
     ]
@@ -218,6 +282,11 @@ async def categories_page(
         selected_club_id=(
             selected_category["club_id"] if selected_category else None),
         parameters=parameters, catalog=catalog, param_types=PARAM_TYPES,
+        library_assets=library_assets, selected_standard=selected_standard,
+        selected_standard_owner=titles.get(selected_owner_id, ""),
+        selected_has_own_standard=bool(
+            selected_category and selected_category.get("standard_asset_id")),
+        max_photo_mb=config.PHOTO_MAX_MB,
         api_error=bff.error_detail(categories) if code >= 400 else None,
     )
 
@@ -228,6 +297,8 @@ async def create_category(
     club_id: int = Form(...),
     title: str = Form(...),
     parent_id: str = Form(""),
+    standard_asset_id: str = Form(""),
+    standard_file: Optional[UploadFile] = File(None),
     csrf_token: str = Form(""),
     user: dict = Depends(auth.require_user),
 ):
@@ -239,17 +310,92 @@ async def create_category(
     if not title.strip():
         return redirect("/app/categories", error="Укажите название категории")
 
+    token = auth.session_token(request)
     payload = {"title": title.strip(), "club_id": club_id}
     parent = form_int(parent_id)
     if parent is not None:
         payload["parent_id"] = parent
+    chosen_asset = form_int(standard_asset_id)
+    if chosen_asset is not None:
+        payload["standard_asset_id"] = chosen_asset
 
-    status, data = await bff.post(
-        "/api/categories/", auth.session_token(request), payload)
+    status, data = await bff.post("/api/categories/", token, payload)
     if status != 201:
         return redirect("/app/categories", error=bff.error_detail(data))
-    return redirect("/app/categories", category_id=data.get("id"),
+
+    category_id = data.get("id") if isinstance(data, dict) else None
+    if standard_file is not None and standard_file.filename:
+        upload_status, asset = await _upload_library_photo(
+            token, club_id, standard_file)
+        if upload_status != 201:
+            return redirect("/app/categories", category_id=category_id,
+                            error=bff.error_detail(asset))
+        put_status, updated = await bff.put(
+            f"/api/categories/{category_id}", token,
+            {"standard_asset_id": asset["id"]})
+        if put_status != 200:
+            return redirect("/app/categories", category_id=category_id,
+                            error=bff.error_detail(updated))
+
+    return redirect("/app/categories", category_id=category_id,
                     ok="category_created")
+
+
+@router.post("/app/categories/{category_id}/standard-photo")
+async def set_category_standard_photo(
+    request: Request,
+    category_id: int,
+    asset_id: str = Form(""),
+    clear: str = Form(""),
+    file: Optional[UploadFile] = File(None),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    """Change or clear the category's own standard photo.
+
+    A chosen library photo and an uploaded file are both accepted; the file
+    wins when both are sent. An empty standard means the category inherits
+    the nearest parent's photo.
+    """
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_staff(user):
+        return redirect("/app/categories", category_id=category_id,
+                        error="Недостаточно прав")
+
+    token = auth.session_token(request)
+    category = await _led_category(token, user, category_id)
+    if category is None:
+        return redirect("/app/categories", category_id=category_id,
+                        error="Недостаточно прав")
+
+    if clear:
+        status, data = await bff.put(
+            f"/api/categories/{category_id}", token,
+            {"standard_asset_id": None})
+    elif file is not None and file.filename:
+        upload_status, asset = await _upload_library_photo(
+            token, category["club_id"], file)
+        if upload_status != 201:
+            return redirect("/app/categories", category_id=category_id,
+                            error=bff.error_detail(asset))
+        status, data = await bff.put(
+            f"/api/categories/{category_id}", token,
+            {"standard_asset_id": asset["id"]})
+    else:
+        chosen_asset = form_int(asset_id)
+        if chosen_asset is None:
+            return redirect("/app/categories", category_id=category_id,
+                            error="Выберите фото из библиотеки или загрузите файл")
+        status, data = await bff.put(
+            f"/api/categories/{category_id}", token,
+            {"standard_asset_id": chosen_asset})
+
+    if status != 200:
+        return redirect("/app/categories", category_id=category_id,
+                        error=bff.error_detail(data))
+    return redirect("/app/categories", category_id=category_id,
+                    ok="category_photo_saved")
 
 
 @router.post("/app/categories/{category_id}/parameters")

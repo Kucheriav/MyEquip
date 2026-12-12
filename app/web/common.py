@@ -69,6 +69,7 @@ FLASH_MESSAGES = {
     "storage_deleted": "Склад удалён",
     "category_created": "Категория добавлена",
     "category_updated": "Категория сохранена",
+    "category_photo_saved": "Стандартное фото категории сохранено",
     "parameter_attached": "Свойство добавлено к категории",
     "parameter_detached": "Свойство отвязано от категории",
     "parameter_updated": "Свойство сохранено",
@@ -80,6 +81,7 @@ FLASH_MESSAGES = {
     "item_duplicated": "Создана копия снаряжения",
     "items_duplicated": "Созданы копии снаряжения",
     "photo_added": "Фотография добавлена",
+    "photo_attached": "Фотография добавлена из библиотеки",
     "photo_deleted": "Фотография удалена",
 }
 
