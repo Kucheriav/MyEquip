@@ -1453,6 +1453,105 @@ expect("a copy without source photos gets the standard photo",
        and bare_copy_photos[0]["asset_id"] == std_asset["id"],
        bare_copy_photos)
 
+# ============ 15d. Exact-unit issue (POST /distributions/units) ============
+available_carabiners = [
+    row for row in requests.get(
+        f"{BASE_URL}/items/", headers=auth,
+        params={"model": carabiner_model}).json()
+    if row["status"] == "available"
+]
+exact_ids = [row["id"] for row in available_carabiners[:2]]
+expect("two available carabiners are ready for an exact issue",
+       len(exact_ids) == 2, available_carabiners)
+
+exact_issue = check(
+    "issue two exact units by item ids",
+    requests.post(f"{BASE_URL}/distributions/units", headers=auth, json={
+        "item_ids": exact_ids, "giver_id": leader_id, "getter_id": user2_id,
+        "date": today.isoformat(),
+        "expiration_date": (today + timedelta(days=3)).isoformat(),
+        "comment": "точная выдача",
+    }),
+    201,
+)
+expect("an exact issue creates one distribution per unit",
+       exact_issue and len(exact_issue) == 2
+       and {row["item_id"] for row in exact_issue} == set(exact_ids),
+       exact_issue)
+for exact_id in exact_ids:
+    exact_item = requests.get(
+        f"{BASE_URL}/items/{exact_id}", headers=auth).json()
+    expect(f"exact unit {exact_id} is 'issued'",
+           exact_item["status"] == "issued", exact_item["status"])
+
+check(
+    "a repeated exact issue of the same unit is rejected",
+    requests.post(f"{BASE_URL}/distributions/units", headers=auth, json={
+        "item_ids": [exact_ids[0]], "giver_id": leader_id,
+        "getter_id": user2_id, "date": today.isoformat(),
+    }),
+    400,
+)
+check(
+    "an exact issue without units is rejected",
+    requests.post(f"{BASE_URL}/distributions/units", headers=auth, json={
+        "item_ids": [], "giver_id": leader_id, "getter_id": user2_id,
+        "date": today.isoformat(),
+    }),
+    400,
+)
+
+club2_category = check(
+    "create a category in the second club",
+    requests.post(f"{BASE_URL}/categories/", headers=auth, json={
+        "title": f"club2-category-{stamp}", "club_id": club2_id}),
+    201,
+)
+club2_item = check(
+    "create an item in the second club",
+    requests.post(f"{BASE_URL}/items/", headers=auth, json={
+        "name": f"club2-item-{stamp}",
+        "category_id": club2_category["id"], "storage_id": storage3_id}),
+    201,
+)
+check(
+    "an exact issue spanning two clubs is rejected",
+    requests.post(f"{BASE_URL}/distributions/units", headers=auth, json={
+        "item_ids": [exact_ids[0], club2_item["id"]],
+        "giver_id": leader_id, "getter_id": user2_id,
+        "date": today.isoformat(),
+    }),
+    400,
+)
+check(
+    "an exact issue by a foreign leader is rejected",
+    requests.post(f"{BASE_URL}/distributions/units", headers=foreign_auth,
+                  json={
+                      "item_ids": exact_ids, "giver_id": foreign["id"],
+                      "getter_id": foreign["id"], "date": today.isoformat(),
+                  }),
+    403,
+)
+check(
+    "an exact issue where the giver is a tourist is rejected",
+    requests.post(f"{BASE_URL}/distributions/units", headers=auth, json={
+        "item_ids": exact_ids, "giver_id": user2_id, "getter_id": user2_id,
+        "date": today.isoformat(),
+    }),
+    400,
+)
+
+check(
+    "return the exactly issued units",
+    requests.post(f"{BASE_URL}/distributions/return-batch", headers=auth,
+                  json={
+                      "distribution_ids": [row["id"] for row in exact_issue],
+                      "accepter_id": sk_id,
+                      "accepting_date": today.isoformat(),
+                  }),
+    200,
+)
+
 # ============ 16. Access control & misc ============
 check("anonymous read rejected with 401", requests.get(f"{BASE_URL}/clubs"), 401)
 check("wrong password rejected with 401", login(leader_phone, "wrong"), 401)

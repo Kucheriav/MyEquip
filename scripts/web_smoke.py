@@ -144,31 +144,51 @@ def main():
         f"{BASE_URL}/app/items", params={"view": "units", "status": "maintenance"})
     check("status filter is applied", filtered.status_code == 200 and "Веб-рюкзак" not in filtered.text)
 
-    # ---------- 3. Issue through the web form ----------
+    # ---------- 3. Issue exact units from the equipment list ----------
     dist_page = browser.get(f"{BASE_URL}/app/distributions")
     expect("distributions page renders", dist_page, 200)
-    check("getter list contains a club member", "Турист" in dist_page.text, dist_page.text[:200])
+    check("the journal links to the equipment list for issuing",
+          "/app/items?status=available&amp;view=units" in dist_page.text
+          or "/app/items?status=available&view=units" in dist_page.text,
+          dist_page.text[:400])
+    check("the old bulk issue form is gone from the journal",
+          'name="group"' not in dist_page.text,
+          dist_page.text[:400])
 
     fragment = browser.get(f"{BASE_URL}/app/distributions/getters", params={"item_id": item_id})
     check("HTMX getter fragment returns the club member",
           fragment.status_code == 200 and "Турист" in fragment.text,
           fragment.text[:200])
 
-    issued = browser.post(f"{BASE_URL}/app/distributions", allow_redirects=False, data={
-        "item_id": item_id,
+    issue_page = browser.get(
+        f"{BASE_URL}/app/items", params={"view": "units", "status": "available"})
+    expect("equipment list renders for issuing", issue_page, 200)
+    check("the list offers exact-unit issue controls",
+          'class="issue-check"' in issue_page.text
+          and "Выдать отмеченные" in issue_page.text
+          and "issue-dialog" in issue_page.text,
+          issue_page.text[:400])
+
+    # A duplicated item_id must not issue the same unit twice.
+    issued = browser.post(f"{BASE_URL}/app/distributions/units", allow_redirects=False, data={
+        "item_id": [item_id, item_id],
         "getter_id": tourist_id,
         "expiration_date": (date.today() + timedelta(days=7)).isoformat(),
-        "comment": "веб-выдача",
+        "comment": "веб-выдача поштучно",
+        "next": "/app/items?view=units",
         "csrf_token": csrf,
         # A spoofed giver must be ignored: the page always uses the session user
         "giver_id": tourist_id,
     })
-    check("issue redirects back with a success flash",
+    check("exact-unit issue redirects back with a success flash",
           issued.status_code == 303 and "ok=issued" in issued.headers.get("location", ""),
           f"{issued.status_code} {issued.headers.get('location')}")
 
     distributions = api.get(f"{BASE_URL}/api/distributions/", headers=auth).json()
-    record = max(distributions, key=lambda row: row["id"])
+    item_records = [row for row in distributions if row["item_id"] == item_id]
+    check("a repeated item id still creates one distribution",
+          len(item_records) == 1, item_records)
+    record = max(item_records, key=lambda row: row["id"])
     check("distribution is stored with the logged-in leader as giver",
           record["giver_id"] == leader_id and record["getter_id"] == tourist_id,
           record)
