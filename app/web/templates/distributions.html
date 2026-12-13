@@ -9,54 +9,29 @@
 </div>
 
 <div class="card">
-  <h2>Выдать снаряжение</h2>
-  <p class="hint">Выдающий — вы: {{ user.surname }} {{ user.name }}. Выберите модель и количество: каждая единица получит свою запись в истории, но в списках они собраны в одну строку.</p>
-
-  {% if available_groups %}
-  <form method="post" action="/app/distributions" class="issue-form">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-
-    <label class="field">
-      <span>Модель</span>
-      <select name="group"
-              hx-get="/app/distributions/getters"
-              hx-target="#getter-wrap"
-              hx-swap="innerHTML"
-              hx-trigger="change">
-        {% for group in available_groups %}
-        <option value="{{ group.key }}" {{ 'selected' if selected_group and group.key == selected_group.key }}>
-          {{ group.model }} — {{ group.available }} шт.{% if group.club_name %} · {{ group.club_name }}{% endif %}
-        </option>
-        {% endfor %}
-      </select>
-    </label>
-
-    <label class="field">
-      <span>Количество</span>
-      <input type="number" name="quantity" min="1" max="100" value="1">
-      <span class="hint">Не больше, чем доступно у выбранной модели.</span>
-    </label>
-
-    <label class="field">
-      <span>Получающий</span>
-      <div id="getter-wrap">{% include "_getter_select.html" %}</div>
-    </label>
-
-    <label class="field">
-      <span>Вернуть до</span>
-      <input type="date" name="expiration_date" value="{{ default_expiration }}">
-    </label>
-
-    <label class="field wide">
-      <span>Комментарий (необязательно)</span>
-      <input type="text" name="comment" placeholder="Например: поход выходного дня">
-    </label>
-
-    <button type="submit">Выдать</button>
-  </form>
-  {% else %}
-  <p class="empty">Нет доступного снаряжения для выдачи.</p>
-  {% endif %}
+  <div class="card-head">
+    <div>
+      <h2 style="margin:0">Выдать снаряжение</h2>
+      <p class="hint" style="margin:6px 0 0">
+        Выдача перенесена в раздел «Снаряжение»: там можно найти вещь
+        фильтром или поиском, отметить нужные экземпляры и выдать их.
+        Здесь остаётся журнал выдач и возвраты.
+      </p>
+    </div>
+    <div class="grid">
+      <a class="button" href="/app/items?status=available&view=units">
+        Выдать поштучно
+      </a>
+      <a class="button secondary" href="/app/items?status=available&view=groups">
+        Выдать количеством
+      </a>
+    </div>
+  </div>
+  <p class="hint">
+    «Поштучно» — когда важно, какая именно единица уходит (палатка, рюкзак).
+    «Количеством» — для одинаковых мелочей вроде карабинов: система сама
+    выберет нужное число доступных единиц.
+  </p>
 </div>
 
 {% if view == 'active' %}

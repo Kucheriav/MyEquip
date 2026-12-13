@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, timedelta
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import Response
@@ -207,39 +207,6 @@ def _distribution_rows(records: list, items_by_id: dict, club_names: dict,
     return rows
 
 
-def _available_groups(items: list, club_names: dict, category_names: dict) -> list:
-    """Available units folded into model rows for the issue form.
-
-    A storekeeper should pick "Карабин — 12 шт.", not scroll through
-    twelve identical options (or know which unit ids exist).
-    """
-    groups: dict[tuple, dict] = {}
-    for item in items:
-        if item.get("status") != "available":
-            continue
-        model = item.get("model") or item.get("name") or ""
-        key = (item.get("club_id"), item.get("category_id"), model)
-        group = groups.get(key)
-        if group is None:
-            group = {
-                "key": ":".join(str(part) for part in key),
-                "club_id": item.get("club_id"),
-                "category_id": item.get("category_id"),
-                "model": model,
-                "club_name": club_names.get(item.get("club_id"), ""),
-                "category_title": category_names.get(item.get("category_id"), ""),
-                "sample_item_id": item.get("id"),
-                "available": 0,
-            }
-            groups[key] = group
-        group["available"] += 1
-
-    result = list(groups.values())
-    result.sort(key=lambda group: (
-        group["model"].lower(), group["club_name"], group["category_title"]))
-    return result
-
-
 def _group_active_rows(rows: list) -> list:
     """Fold active issues into recipient + model rows.
 
@@ -329,6 +296,14 @@ async def items_page(
     _, categories = await bff.get("/api/categories/", token)
     _, covers = await bff.get("/api/item-photos/covers", token)
     _, active = await bff.get("/api/distributions/active/", token)
+    _, users = await bff.get("/api/users/", token, limit=1000)
+
+    users_list = _as_list(users)
+    members_by_club = {
+        club["id"]: club_members(users_list, club["id"])
+        for club in _as_list(clubs)
+    }
+    default_expiration = (date.today() + timedelta(days=14)).isoformat()
 
     cover_by_item = {
         row["item_id"]: row["photo_id"]
@@ -386,7 +361,8 @@ async def items_page(
             filters=filters, q=q or "",
             api_error=bff.error_detail(raw_items) if code >= 400 else None,
             groups_view_url=groups_view_url, units_view_url=units_view_url,
-            return_url=return_url,
+            return_url=return_url, members_by_club=members_by_club,
+            default_expiration=default_expiration,
         )
 
     code, raw_groups = await bff.get(
@@ -425,7 +401,8 @@ async def items_page(
         filters=filters, q=q or "",
         api_error=bff.error_detail(raw_groups) if code >= 400 else None,
         groups_view_url=groups_view_url, units_view_url=units_view_url,
-        return_url=return_url,
+        return_url=return_url, members_by_club=members_by_club,
+        default_expiration=default_expiration,
     )
 
 
@@ -496,7 +473,6 @@ async def export_items(
 async def distributions_page(
     request: Request,
     user: dict = Depends(auth.require_user),
-    item_id: Optional[int] = None,
     view: Optional[str] = None,
 ):
     if not is_staff(user):
@@ -509,36 +485,13 @@ async def distributions_page(
     storages = await all_pages("/api/storages/", token)
     items = await all_pages("/api/items/", token)
     users = await all_pages("/api/users/", token)
-    categories = await all_pages("/api/categories/", token)
 
     items_by_id = {item["id"]: item for item in items}
     users_by_id = {entry["id"]: entry for entry in users}
     club_names = {club["id"]: club["name"] for club in clubs}
     storage_names = {storage["id"]: storage["name"] for storage in storages}
-    category_names = {category["id"]: category.get("title", "")
-                      for category in categories}
     user_names = {
         entry_id: fio(entry) for entry_id, entry in users_by_id.items()}
-
-    available_items = [item for item in items if item.get("status") == "available"]
-    available_groups = _available_groups(
-        available_items, club_names, category_names)
-    selected_item = items_by_id.get(item_id) if item_id else None
-    if selected_item is None and available_items:
-        selected_item = available_items[0]
-    selected_group = None
-    if selected_item is not None:
-        selected_key = ":".join(str(part) for part in (
-            selected_item.get("club_id"), selected_item.get("category_id"),
-            selected_item.get("model") or selected_item.get("name") or ""))
-        selected_group = next(
-            (group for group in available_groups
-             if group["key"] == selected_key),
-            available_groups[0] if available_groups else None)
-    elif available_groups:
-        selected_group = available_groups[0]
-    selected_club_id = selected_item.get("club_id") if selected_item else None
-    getters = club_members(users, selected_club_id)
 
     pager_data = None
     active_count = None
@@ -563,9 +516,6 @@ async def distributions_page(
     return render(
         request, "distributions.html", user=user, active="distributions",
         view=view,
-        available_items=available_items, available_groups=available_groups,
-        selected_item=selected_item, selected_group=selected_group,
-        selected_club_id=selected_club_id, getters=getters,
         club_names=club_names, storage_names=storage_names,
         rows=rows, pager=pager_data,
         active_count=active_count,
@@ -575,7 +525,6 @@ async def distributions_page(
         export_json_url=with_query(
             "/app/distributions/active/export", format="json"),
         today=date.today().isoformat(),
-        default_expiration=(date.today() + timedelta(days=14)).isoformat(),
         me_id=user["id"],
     )
 
@@ -661,13 +610,15 @@ async def issue_item(
     getter_id: int = Form(...),
     expiration_date: str = Form(""),
     comment: str = Form(""),
+    next: str = Form(""),
     csrf_token: str = Form(""),
     user: dict = Depends(auth.require_user),
 ):
     if not auth.check_csrf(request, csrf_token):
         return csrf_error(request)
+    target = safe_next(next) if next.strip() else "/app/distributions"
     if not is_staff(user):
-        return redirect("/app/distributions", error="Недостаточно прав")
+        return redirect(target, error="Недостаточно прав")
 
     from app.web.common import parse_date
 
@@ -687,13 +638,11 @@ async def issue_item(
     else:
         parts = group.split(":", 2)
         if len(parts) != 3:
-            return redirect("/app/distributions",
-                            error="Выберите модель снаряжения")
+            return redirect(target, error="Выберите модель снаряжения")
         club, category, model = parts
         count = form_int(quantity) or 1
         if count < 1:
-            return redirect("/app/distributions",
-                            error="Количество должно быть положительным")
+            return redirect(target, error="Количество должно быть положительным")
         payload = {
             **common,
             "club_id": form_int(club),
@@ -707,8 +656,46 @@ async def issue_item(
     path = "/api/distributions/" if item_id.strip() else "/api/distributions/batch"
     status, data = await bff.post(path, auth.session_token(request), payload)
     if status != 201:
-        return redirect("/app/distributions", error=bff.error_detail(data))
-    return redirect("/app/distributions", ok="issued")
+        return redirect(target, error=bff.error_detail(data))
+    return redirect(target, ok="issued")
+
+
+@router.post("/app/distributions/units")
+async def issue_units(
+    request: Request,
+    item_id: List[int] = Form(...),
+    getter_id: int = Form(...),
+    expiration_date: str = Form(""),
+    comment: str = Form(""),
+    next: str = Form("/app/items"),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    """Issue the exact units the storekeeper ticked in the equipment list."""
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    target = safe_next(next)
+    if not is_staff(user):
+        return redirect(target, error="Недостаточно прав")
+
+    from app.web.common import parse_date
+
+    payload = {
+        "item_ids": item_id,
+        "giver_id": user["id"],
+        "getter_id": getter_id,
+        "date": date.today().isoformat(),
+    }
+    if expiration_date.strip():
+        payload["expiration_date"] = parse_date(expiration_date, date.today())
+    if comment.strip():
+        payload["comment"] = comment.strip()
+
+    status, data = await bff.post(
+        "/api/distributions/units", auth.session_token(request), payload)
+    if status != 201:
+        return redirect(target, error=bff.error_detail(data))
+    return redirect(target, ok="issued")
 
 
 @router.post("/app/distributions/accept-batch")

@@ -172,6 +172,11 @@ MESSAGES = {
     "Parameter is still attached to categories":
         "Свойство привязано к категориям — сначала отвяжите его",
     "Parameter not found": "Свойство не найдено",
+    "No items selected": "Не отмечено ни одной единицы",
+    "Items must belong to the same club":
+        "Выбранные вещи принадлежат разным клубам",
+    "Too many items in one issue (max 100)":
+        "Слишком много единиц в одной выдаче (максимум 100)",
 }
 
 
@@ -205,6 +210,16 @@ def error_detail(payload: Any, fallback: str = "Не удалось выполн
                     )
             if detail.startswith("Too many items in one batch"):
                 return "Слишком много единиц в одной партии (максимум 100)"
+            if detail.startswith("Item '") and " is not available for issue" in detail:
+                match = re.match(
+                    r"Item '(.+)' is not available for issue \(current status: (.+)\)",
+                    detail,
+                )
+                if match:
+                    return (
+                        f"Вещь «{match.group(1)}» уже недоступна для выдачи "
+                        f"(статус: {match.group(2)}). Обновите список."
+                    )
             return MESSAGES.get(detail, detail)
         if isinstance(detail, list) and detail:
             first = detail[0]

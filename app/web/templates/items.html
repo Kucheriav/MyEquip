@@ -119,6 +119,14 @@
             <td>{{ group.lost }}</td>
             <td>
               <div class="row-actions">
+                {% if group.available %}
+                <button type="button" class="button"
+                        data-group-key="{{ group.club_id }}:{{ group.category_id }}:{{ group.model }}"
+                        data-group-club="{{ group.club_id }}"
+                        data-group-available="{{ group.available }}"
+                        data-group-label="{{ group.model }}"
+                        onclick="issueGroup(this)">Выдать</button>
+                {% endif %}
                 <a class="button secondary" href="{{ group.units_url }}">Экземпляры</a>
                 <form method="post" action="/app/items/{{ group.sample_item_id }}/duplicate" class="inline-form">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -139,10 +147,20 @@
     {% endif %}
   {% else %}
     {% if items %}
+    <div class="issue-toolbar">
+      <p class="hint">
+        Отметьте доступные единицы и нажмите «Выдать отмеченные»: в окне
+        будет видно, какие именно вещи уходят. Свойства и номера помогают
+        выбрать нужную единицу.
+      </p>
+      <button type="button" class="button" id="issue-selected-button"
+              onclick="openIssueUnits()" disabled>Выдать отмеченные</button>
+    </div>
     <div class="scroll">
       <table>
         <thead>
           <tr>
+            <th class="select-cell"><span class="hint">Выбрать</span></th>
             <th>ID</th>
             <th class="col-name">Название</th>
             <th>Модель</th>
@@ -158,6 +176,14 @@
         <tbody>
           {% for item in items %}
           <tr class="{{ 'overdue' if overdue_by_item.get(item.id) }}">
+            <td class="select-cell">
+              <input type="checkbox" class="issue-check"
+                     value="{{ item.id }}"
+                     data-club-id="{{ item.club_id }}"
+                     data-label="{{ item.name }}"
+                     aria-label="Выбрать «{{ item.name }}»"
+                     {% if item.status != 'available' %}disabled{% endif %}>
+            </td>
             <td>{{ item.id }}</td>
             <td class="col-name">
               <div class="name-cell">
@@ -187,6 +213,11 @@
             <td class="hint">{{ props_by_item.get(item.id) or '—' }}</td>
             <td>
               <div class="row-actions">
+                {% if item.status == 'available' %}
+                <button type="button" class="button"
+                        data-issue-item="{{ item.id }}"
+                        onclick="issueOne(this)">Выдать</button>
+                {% endif %}
                 <a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a>
                 <form method="post" action="/app/items/{{ item.id }}/duplicate" class="inline-form">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -215,4 +246,177 @@
   {% endif %}
   {% include "_pager.html" %}
 </div>
+
+<dialog id="issue-dialog" class="modal">
+  <form method="post" action="/app/distributions/units" id="issue-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ return_url }}">
+
+    <h2>Выдать снаряжение</h2>
+    <p class="hint" id="issue-summary"></p>
+    <div id="issue-lines"></div>
+
+    <div class="grid issue-fields">
+      <label class="field">
+        <span>Получающий</span>
+        <select name="getter_id" id="issue-getter">
+          {% for club_id, members in members_by_club.items() %}
+          {% for member in members %}
+          <option value="{{ member.id }}" data-club="{{ club_id }}">
+            {{ member.surname }} {{ member.name }}{% if member.last_name %} {{ member.last_name }}{% endif %}
+          </option>
+          {% endfor %}
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="field" id="issue-quantity-field" hidden>
+        <span>Количество</span>
+        <input type="number" name="quantity" id="issue-quantity"
+               min="1" value="1" disabled>
+      </label>
+
+      <label class="field">
+        <span>Вернуть до</span>
+        <input type="date" name="expiration_date"
+               value="{{ default_expiration }}">
+      </label>
+
+      <label class="field wide">
+        <span>Комментарий (необязательно)</span>
+        <input type="text" name="comment"
+               placeholder="Например: поход выходного дня">
+      </label>
+    </div>
+
+    <div class="modal-actions">
+      <button type="submit">Выдать</button>
+      <button type="button" class="button secondary"
+              onclick="closeIssueDialog()">Отмена</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  var dialog = document.getElementById('issue-dialog');
+  var form = document.getElementById('issue-form');
+  var lines = document.getElementById('issue-lines');
+  var summary = document.getElementById('issue-summary');
+  var getter = document.getElementById('issue-getter');
+  var quantityField = document.getElementById('issue-quantity-field');
+  var quantity = document.getElementById('issue-quantity');
+  var selectedButton = document.getElementById('issue-selected-button');
+
+  function updateSelectedButton() {
+    if (!selectedButton) return;
+    var count = document.querySelectorAll('.issue-check:checked').length;
+    selectedButton.disabled = count === 0;
+    selectedButton.textContent = count
+      ? 'Выдать отмеченные (' + count + ')'
+      : 'Выдать отмеченные';
+  }
+
+  function filterGetters(clubId) {
+    var first = null;
+    Array.prototype.forEach.call(getter.options, function (option) {
+      var match = String(option.getAttribute('data-club')) === String(clubId);
+      option.hidden = !match;
+      option.disabled = !match;
+      if (match && first === null) first = option;
+    });
+    if (first) getter.value = first.value;
+  }
+
+  function resetLines() {
+    lines.innerHTML = '';
+    quantityField.hidden = true;
+    quantity.disabled = true;
+  }
+
+  function addHidden(name, value) {
+    var input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = name;
+    input.value = value;
+    lines.appendChild(input);
+  }
+
+  function addChip(label) {
+    var chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.textContent = label;
+    lines.appendChild(chip);
+  }
+
+  function openDialog() {
+    if (typeof dialog.showModal === 'function') {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
+  }
+
+  window.openIssueUnits = function () {
+    var boxes = Array.prototype.slice.call(
+      document.querySelectorAll('.issue-check:checked'));
+    if (!boxes.length) return;
+    var clubs = {};
+    boxes.forEach(function (box) {
+      clubs[box.getAttribute('data-club-id')] = true;
+    });
+    var clubIds = Object.keys(clubs);
+    if (clubIds.length !== 1) {
+      alert('Выберите вещи одного клуба.');
+      return;
+    }
+    resetLines();
+    form.action = '/app/distributions/units';
+    boxes.forEach(function (box) {
+      addHidden('item_id', box.value);
+      addChip(box.getAttribute('data-label'));
+    });
+    summary.textContent = 'Выбрано единиц: ' + boxes.length + '.';
+    filterGetters(clubIds[0]);
+    openDialog();
+  };
+
+  window.issueOne = function (button) {
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.issue-check'), function (box) {
+        box.checked = false;
+      });
+    var box = document.querySelector(
+      '.issue-check[value="' + button.getAttribute('data-issue-item') + '"]');
+    if (box) box.checked = true;
+    updateSelectedButton();
+    window.openIssueUnits();
+  };
+
+  window.issueGroup = function (button) {
+    resetLines();
+    form.action = '/app/distributions';
+    addHidden('group', button.getAttribute('data-group-key'));
+    var available = button.getAttribute('data-group-available');
+    quantityField.hidden = false;
+    quantity.disabled = false;
+    quantity.max = available;
+    quantity.value = '1';
+    summary.textContent = button.getAttribute('data-group-label')
+      + ' — доступно ' + available + ' шт.';
+    filterGetters(button.getAttribute('data-group-club'));
+    openDialog();
+  };
+
+  window.closeIssueDialog = function () {
+    dialog.close();
+  };
+
+  Array.prototype.forEach.call(
+    document.querySelectorAll('.issue-check'), function (box) {
+      box.addEventListener('change', updateSelectedButton);
+    });
+  updateSelectedButton();
+})();
+</script>
 {% endblock %}
