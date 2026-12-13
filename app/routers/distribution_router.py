@@ -9,7 +9,7 @@ from app.crud import DistributionCRUD, ItemCRUD
 from app.crud.user_crud import user_crud
 from app.schemas.distribution_schema import (
     DistributionBatchCreate, DistributionBatchReturn, DistributionCreate,
-    DistributionUpdate, DistributionResponse,
+    DistributionUnitsCreate, DistributionUpdate, DistributionResponse,
 )
 from app.services import distribution_service, access_service, BusinessRuleError
 from app.dependencies import require_auth
@@ -91,6 +91,65 @@ def create_distributions_batch(
 
     try:
         return distribution_service.create_distributions_batch(db, data=batch)
+    except BusinessRuleError as e:
+        _handle_business_rule(e)
+
+
+@router.post("/units", response_model=List[DistributionResponse], status_code=201)
+def create_distributions_units(
+    payload: DistributionUnitsCreate,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Issue exact units chosen by the storekeeper.
+
+    Unlike the model+quantity batch, this endpoint never picks units on its
+    own: the caller sends the ids it has seen in the interface. All units
+    must belong to the same club, so the recipient and giver checks stay
+    unambiguous.
+    """
+    item_ids = list(dict.fromkeys(payload.item_ids))
+    if not item_ids:
+        raise HTTPException(status_code=400, detail="No items selected")
+    if len(item_ids) > distribution_service.MAX_BATCH_ITEMS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Too many items in one issue "
+                f"(max {distribution_service.MAX_BATCH_ITEMS})"
+            ),
+        )
+
+    items = db.query(Item).filter(Item.id.in_(item_ids)).all()
+    if len(items) != len(item_ids):
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    club_ids = {item.club_id for item in items}
+    if len(club_ids) != 1:
+        raise HTTPException(
+            status_code=400, detail="Items must belong to the same club")
+    club_id = club_ids.pop()
+
+    access_service.ensure_staff(db, current_user, club_id)
+    if not access_service.is_staff_member(db, payload.giver_id, club_id):
+        raise HTTPException(
+            status_code=400,
+            detail="The giver must be a leader or storekeeper of this club",
+        )
+    if not access_service.is_club_member(db, payload.getter_id, club_id):
+        raise HTTPException(
+            status_code=400, detail="The getter is not a member of this club")
+
+    try:
+        return distribution_service.create_distributions_for_items(
+            db,
+            item_ids=item_ids,
+            giver_id=payload.giver_id,
+            getter_id=payload.getter_id,
+            date=payload.date,
+            expiration_date=payload.expiration_date,
+            comment=payload.comment,
+        )
     except BusinessRuleError as e:
         _handle_business_rule(e)
 

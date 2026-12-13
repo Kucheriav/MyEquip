@@ -122,6 +122,67 @@ def create_distributions_batch(
     return created
 
 
+def create_distributions_for_items(
+    db: Session,
+    item_ids: list[int],
+    giver_id: int,
+    getter_id: int,
+    date,
+    expiration_date=None,
+    comment: str | None = None,
+) -> list[Distribution]:
+    """Issue exactly the units the storekeeper selected.
+
+    The rows are locked in one query, so a unit cannot be issued twice by
+    two storekeepers at the same time. The caller has already checked the
+    club and the people; here only availability is enforced.
+    """
+    unique_ids = list(dict.fromkeys(item_ids))
+    if not unique_ids:
+        raise BusinessRuleError("No items selected")
+    if len(unique_ids) > MAX_BATCH_ITEMS:
+        raise BusinessRuleError(
+            f"Too many items in one issue (max {MAX_BATCH_ITEMS})")
+
+    items = (
+        db.query(Item)
+        .filter(Item.id.in_(unique_ids))
+        .order_by(Item.id)
+        .with_for_update()
+        .all()
+    )
+    if len(items) != len(unique_ids):
+        raise BusinessRuleError("Item not found")
+
+    for item in items:
+        if item.status != "available":
+            raise BusinessRuleError(
+                f"Item '{item.name}' is not available for issue "
+                f"(current status: {item.status})"
+            )
+
+    created: list[Distribution] = []
+    for item in items:
+        distribution = Distribution(
+            item_id=item.id,
+            giver_id=giver_id,
+            getter_id=getter_id,
+            date=date,
+            expiration_date=expiration_date,
+            status="issued",
+            comment=comment,
+        )
+        item.status = "issued"
+        db.add(distribution)
+        db.add(item)
+        created.append(distribution)
+
+    db.commit()
+    for distribution in created:
+        db.refresh(distribution)
+    return created
+
+
 def update_distribution(
     db: Session, distribution_id: int, data: DistributionUpdate
 ) -> Distribution:

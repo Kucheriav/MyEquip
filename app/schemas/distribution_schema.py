@@ -37,6 +37,22 @@ class DistributionBatchCreate(BaseModel):
     lines: List[DistributionBatchLine]
 
 
+class DistributionUnitsCreate(BaseModel):
+    """Issue an exact set of units (item ids) to one recipient.
+
+    Used when the storekeeper must control which physical unit leaves the
+    storage, e.g. a specific tent or a backpack of a given colour. Every
+    unit still gets its own Distribution row and its own history.
+    """
+
+    item_ids: List[int]
+    giver_id: int
+    getter_id: int
+    date: date
+    expiration_date: Optional[date] = None
+    comment: Optional[str] = None
+
+
 class DistributionBatchReturn(BaseModel):
     """Accept several issues back at once (grouped row in the web UI)."""
 
