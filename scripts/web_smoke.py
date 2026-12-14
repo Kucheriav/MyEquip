@@ -144,6 +144,20 @@ def main():
         f"{BASE_URL}/app/items", params={"view": "units", "status": "maintenance"})
     check("status filter is applied", filtered.status_code == 200 and "Веб-рюкзак" not in filtered.text)
 
+    empty_filters = browser.get(f"{BASE_URL}/app/items", params={
+        "view": "groups", "q": "", "club_id": "", "storage_id": storage1["id"],
+        "status": "",
+    })
+    check("empty select values do not break the equipment filters",
+          empty_filters.status_code == 200 and "Веб-рюкзак" in empty_filters.text,
+          f"{empty_filters.status_code} {empty_filters.text[:200]}")
+
+    empty_export = browser.get(f"{BASE_URL}/app/items/export", params={
+        "format": "csv", "club_id": "", "storage_id": ""})
+    check("empty select values do not break the equipment export",
+          empty_export.status_code == 200 and "Веб-рюкзак" in empty_export.text,
+          f"{empty_export.status_code} {empty_export.text[:200]}")
+
     # ---------- 3. Issue exact units from the equipment list ----------
     dist_page = browser.get(f"{BASE_URL}/app/distributions")
     expect("distributions page renders", dist_page, 200)
@@ -313,6 +327,12 @@ def main():
     expect("people page renders", people_page, 200)
     check("people page lists the club member", "Турист" in people_page.text)
     check("people page offers the add form", "Добавить туриста" in people_page.text)
+
+    empty_people = browser.get(
+        f"{BASE_URL}/app/people", params={"q": "", "club_id": ""})
+    check("empty select values do not break the people filters",
+          empty_people.status_code == 200 and "Турист" in empty_people.text,
+          f"{empty_people.status_code} {empty_people.text[:200]}")
 
     new_phone = f"+7666{STAMP[-7:]}"
     created_person = browser.post(f"{BASE_URL}/app/people", allow_redirects=False, data={

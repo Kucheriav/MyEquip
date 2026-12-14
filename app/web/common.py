@@ -136,6 +136,17 @@ def form_int(value: Optional[str]) -> Optional[int]:
         return None
 
 
+def query_int(value: Optional[str]) -> Optional[int]:
+    """An optional integer query parameter: "" means "not chosen".
+
+    Filter forms submit every <select>, including the empty "Все"
+    option. A URL such as /app/items?club_id=&storage_id=1 must be
+    understood instead of rejected by FastAPI with 422, so optional
+    integer query fields are read as text and parsed here.
+    """
+    return form_int(value)
+
+
 def with_query(path: str, **params) -> str:
     query = urlencode({key: value for key, value in params.items() if value not in (None, "")})
     return f"{path}?{query}" if query else path

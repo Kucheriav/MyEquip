@@ -14,7 +14,8 @@ from app.web import auth, bff
 from app.web.common import (
     ACTIVE_DISTRIBUTION_STATUSES, ITEM_STATUSES, active_by_item, all_pages,
     club_members, club_storages, csrf_error, fio, form_int, is_staff,
-    overdue_days, page_request, pager, render, redirect, safe_next, with_query,
+    overdue_days, page_request, pager, query_int, render, redirect, safe_next,
+    with_query,
 )
 from app.web.export import (
     csv_response, export_date, export_filename, json_response, now_iso,
@@ -278,8 +279,8 @@ async def app_index():
 async def items_page(
     request: Request,
     user: dict = Depends(auth.require_user),
-    club_id: Optional[int] = None,
-    storage_id: Optional[int] = None,
+    club_id: Optional[str] = None,
+    storage_id: Optional[str] = None,
     status: Optional[str] = None,
     model: Optional[str] = None,
     view: str = "groups",
@@ -287,6 +288,10 @@ async def items_page(
 ):
     if not is_staff(user):
         return render(request, "tourist.html", user=user)
+
+    # Empty <select> values arrive as "", not as a missing parameter.
+    club_id = query_int(club_id)
+    storage_id = query_int(storage_id)
 
     view = "units" if view == "units" else "groups"
     token = auth.session_token(request)
@@ -410,8 +415,8 @@ async def items_page(
 async def export_items(
     request: Request,
     user: dict = Depends(auth.require_user),
-    club_id: Optional[int] = None,
-    storage_id: Optional[int] = None,
+    club_id: Optional[str] = None,
+    storage_id: Optional[str] = None,
     status: Optional[str] = None,
     model: Optional[str] = None,
     q: Optional[str] = None,
@@ -420,6 +425,9 @@ async def export_items(
     """Download the equipment list, honouring the filters of the page."""
     if not is_staff(user):
         return _forbidden()
+
+    club_id = query_int(club_id)
+    storage_id = query_int(storage_id)
 
     token = auth.session_token(request)
     fmt = _wanted_format(format)

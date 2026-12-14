@@ -9,7 +9,7 @@ from app import labels
 from app.web import auth, bff
 from app.web.common import (
     USER_STATUSES, csrf_error, fio, is_leader, is_staff, led_clubs, page_request,
-    pager, render, redirect,
+    pager, query_int, render, redirect,
 )
 
 router = APIRouter(include_in_schema=False)
@@ -33,11 +33,13 @@ def _staff_clubs(user: dict, clubs: list) -> list:
 async def people_page(
     request: Request,
     user: dict = Depends(auth.require_user),
-    club_id: Optional[int] = None,
+    club_id: Optional[str] = None,
     q: Optional[str] = None,
 ):
     if not is_staff(user):
         return render(request, "tourist.html", user=user)
+
+    club_id = query_int(club_id)
 
     token = auth.session_token(request)
     page, skip, limit = page_request(request)
