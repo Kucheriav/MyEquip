@@ -374,6 +374,83 @@ def main():
     check("person changes are saved", person_after["surname"] == "Обновлённый"
           and person_after["status"] == "full", person_after)
 
+    template = browser.get(f"{BASE_URL}/app/people/import-template")
+    expect("people CSV template downloads", template, 200)
+    template_text = template.content.decode("utf-8-sig")
+    check("template has a BOM and the expected columns",
+          template.content.startswith(b"\xef\xbb\xbf")
+          and "Фамилия;Имя;Отчество;Телефон;Почта;Дата рождения;Статус"
+          in template_text,
+          template_text[:200])
+
+    bulk_phone_1 = f"+7555{STAMP[-7:]}"
+    bulk_phone_2 = f"8{STAMP}"
+    bulk_csv = (
+        "Фамилия;Имя;Отчество;Телефон;Почта;Дата рождения;Статус\r\n"
+        f"Пакетов;Иван;Петрович;{bulk_phone_1};"
+        f"ivan-{STAMP}@example.com;01.02.1990;Гость\r\n"
+        f"Восьмёров;Пётр;;{bulk_phone_2};;;Подтверждён\r\n"
+        "БезТелефона;Имя;;;;;\r\n"
+    )
+    imported = browser.post(
+        f"{BASE_URL}/app/people/import",
+        data={"club_id": club_id, "csrf_token": csrf},
+        files={"file": ("people.csv", bulk_csv.encode("utf-8"), "text/csv")},
+    )
+    expect("people CSV upload is accepted", imported, 200)
+    check("import reports two created and one skipped",
+          "Добавлено: <strong>2</strong>" in imported.text
+          and "Пропущено: 1" in imported.text,
+          imported.text[:500])
+    check("import lists the skipped row",
+          "<td>4</td>" in imported.text and "не заполнено: Телефон" in imported.text,
+          imported.text[:1200])
+
+    imported_users = api.get(
+        f"{BASE_URL}/api/users/", headers=auth, params={"limit": 500}).json()
+    bulk_one = next((entry for entry in imported_users
+                     if entry["phone"] == bulk_phone_1), None)
+    bulk_two = next((entry for entry in imported_users
+                     if entry["phone"] == f"+7{STAMP}"), None)
+    check("imported people are created with normalized phones",
+          bulk_one is not None and bulk_two is not None
+          and bulk_two["status"] == "full",
+          f"{bulk_one} {bulk_two}")
+    check("imported birth date is parsed",
+          bulk_one is not None and bulk_one["date_of_birth"] == "1990-02-01",
+          bulk_one)
+    check("imported people are tourists of the club",
+          bulk_one is not None
+          and any(m["club_id"] == club_id and m["role"] == "tourist"
+                  for m in bulk_one["memberships"]),
+          bulk_one)
+
+    duplicate_csv = (
+        "Фамилия;Имя;Телефон\r\n"
+        f"Дубль;Иван;{bulk_phone_1}\r\n"
+    )
+    duplicate_import = browser.post(
+        f"{BASE_URL}/app/people/import",
+        data={"club_id": club_id, "csrf_token": csrf},
+        files={"file": ("duplicate.csv", duplicate_csv.encode("utf-8"), "text/csv")},
+    )
+    check("a duplicate phone is reported instead of failing the page",
+          duplicate_import.status_code == 200
+          and "Пропущено: 1" in duplicate_import.text
+          and "уже зарегистрирован" in duplicate_import.text,
+          duplicate_import.text[:800])
+
+    bad_csv = "Имя;Фамилия\r\nИван;БезТелефона\r\n"
+    bad_import = browser.post(
+        f"{BASE_URL}/app/people/import",
+        data={"club_id": club_id, "csrf_token": csrf},
+        files={"file": ("bad.csv", bad_csv.encode("utf-8"), "text/csv")},
+    )
+    check("a file without the phone column is rejected",
+          bad_import.status_code == 200
+          and "нет обязательных колонок" in bad_import.text,
+          bad_import.text[:600])
+
     clubs_page = browser.get(f"{BASE_URL}/app/clubs")
     expect("clubs page renders", clubs_page, 200)
     check("clubs page lists the club", f"web-club-{STAMP}" in clubs_page.text)
@@ -1347,6 +1424,23 @@ def main():
     check("storekeeper does not get delete buttons",
           sk_units.status_code == 200 and "/delete" not in sk_units.text,
           sk_units.text[:400])
+
+    sk_template = sk_browser.get(
+        f"{BASE_URL}/app/people/import-template", allow_redirects=False)
+    check("storekeeper cannot download the people template",
+          sk_template.status_code == 303
+          and "error=" in sk_template.headers.get("location", ""),
+          f"{sk_template.status_code} {sk_template.headers.get('location')}")
+    sk_import = sk_browser.post(
+        f"{BASE_URL}/app/people/import", allow_redirects=False,
+        data={"club_id": club_id,
+              "csrf_token": sk_browser.cookies.get("myequip_csrf")},
+        files={"file": ("people.csv", bulk_csv.encode("utf-8"), "text/csv")},
+    )
+    check("storekeeper cannot import people",
+          sk_import.status_code == 303
+          and "error=" in sk_import.headers.get("location", ""),
+          f"{sk_import.status_code} {sk_import.headers.get('location')}")
 
     sk_users = api.get(f"{BASE_URL}/api/users/", headers=auth).json()
     sk_person = next((entry for entry in sk_users if entry["phone"] == sk_phone), None)

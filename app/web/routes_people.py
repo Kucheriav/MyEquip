@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import Response
 
 from app import labels
-from app.web import auth, bff
+from app.web import auth, bff, user_import
 from app.web.common import (
     USER_STATUSES, csrf_error, fio, is_leader, is_staff, led_clubs, page_request,
     pager, query_int, render, redirect,
@@ -29,18 +30,13 @@ def _staff_clubs(user: dict, clubs: list) -> list:
 
 
 # ---------- people ----------
-@router.get("/app/people")
-async def people_page(
+async def _people_context(
     request: Request,
-    user: dict = Depends(auth.require_user),
-    club_id: Optional[str] = None,
-    q: Optional[str] = None,
-):
-    if not is_staff(user):
-        return render(request, "tourist.html", user=user)
-
-    club_id = query_int(club_id)
-
+    user: dict,
+    club_id: Optional[int],
+    q: Optional[str],
+) -> dict:
+    """Everything the people page needs, shared by GET and the CSV import."""
     token = auth.session_token(request)
     page, skip, limit = page_request(request)
     _, clubs = await bff.get("/api/clubs/", token)
@@ -64,13 +60,31 @@ async def people_page(
         )
         rows.append({**entry, "clubs_text": entry_clubs})
 
-    return render(
-        request, "people.html", user=user, active="people",
-        rows=rows, pager=pager_data, clubs=clubs, club_names=club_names,
-        led_club_ids=led_clubs(user), statuses=USER_STATUSES,
-        selected_club_id=club_id, q=q or "",
-        api_error=bff.error_detail(users) if code >= 400 else None,
-    )
+    led_ids = led_clubs(user)
+    form_clubs = [club for club in clubs if club["id"] in led_ids]
+
+    return {
+        "rows": rows, "pager": pager_data, "clubs": clubs,
+        "form_clubs": form_clubs or clubs, "club_names": club_names,
+        "led_club_ids": led_ids, "statuses": USER_STATUSES,
+        "selected_club_id": club_id, "q": q or "",
+        "api_error": bff.error_detail(users) if code >= 400 else None,
+    }
+
+
+@router.get("/app/people")
+async def people_page(
+    request: Request,
+    user: dict = Depends(auth.require_user),
+    club_id: Optional[str] = None,
+    q: Optional[str] = None,
+):
+    if not is_staff(user):
+        return render(request, "tourist.html", user=user)
+
+    club_id = query_int(club_id)
+    context = await _people_context(request, user, club_id, q)
+    return render(request, "people.html", user=user, active="people", **context)
 
 
 @router.post("/app/people")
@@ -111,6 +125,101 @@ async def create_person(
     if status_code != 201:
         return redirect("/app/people", error=bff.error_detail(data))
     return redirect("/app/people", ok="person_created")
+
+
+@router.get("/app/people/import-template")
+async def people_import_template(
+    user: dict = Depends(auth.require_user),
+):
+    """Download a CSV template for bulk adding people to a club."""
+    if not is_leader(user):
+        return redirect(
+            "/app/people", error="Скачать шаблон может только руководитель")
+
+    return Response(
+        content=user_import.template_csv(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition":
+                'attachment; filename="myequip-people-template.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/app/people/import")
+async def import_people(
+    request: Request,
+    club_id: int = Form(...),
+    file: UploadFile = File(...),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    """Bulk-add tourists from a CSV file, reporting every skipped row."""
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_leader(user):
+        return redirect(
+            "/app/people", error="Загружать людей может только руководитель")
+    if club_id not in led_clubs(user):
+        return redirect(
+            "/app/people", error="Этот клуб вам не принадлежит")
+
+    data = await file.read(user_import.MAX_IMPORT_BYTES + 1)
+    await file.close()
+    if len(data) > user_import.MAX_IMPORT_BYTES:
+        context = await _people_context(request, user, club_id, None)
+        return render(
+            request, "people.html", user=user, active="people",
+            error=(
+                "Файл больше "
+                f"{user_import.MAX_IMPORT_BYTES // (1024 * 1024)} МБ"
+            ),
+            **context,
+        )
+
+    try:
+        parsed = user_import.parse_csv(data)
+    except user_import.UserImportError as exc:
+        context = await _people_context(request, user, club_id, None)
+        return render(
+            request, "people.html", user=user, active="people",
+            error=str(exc), **context,
+        )
+
+    if parsed.total == 0:
+        context = await _people_context(request, user, club_id, None)
+        return render(
+            request, "people.html", user=user, active="people",
+            error="В файле нет строк с данными", **context,
+        )
+
+    token = auth.session_token(request)
+    created = 0
+    errors = list(parsed.errors)
+    for row in parsed.rows:
+        status_code, payload = await bff.post(
+            "/api/users/", token, {**row.payload, "club_id": club_id})
+        if status_code == 201:
+            created += 1
+        else:
+            errors.append(user_import.RowError(
+                row.line, bff.error_detail(payload)))
+
+    errors.sort(key=lambda item: item.line)
+    context = await _people_context(request, user, club_id, None)
+    result = {
+        "created": created,
+        "total": parsed.total,
+        "skipped": parsed.total - created,
+        "errors": [
+            {"line": item.line, "message": item.message} for item in errors
+        ],
+    }
+    return render(
+        request, "people.html", user=user, active="people",
+        import_result=result, **context,
+    )
 
 
 @router.get("/app/people/{person_id}/edit")

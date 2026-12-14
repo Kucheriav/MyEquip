@@ -3,6 +3,33 @@
 {% block content %}
 <h1>Люди</h1>
 
+{% if import_result %}
+<div class="card">
+  <h2>Результат загрузки</h2>
+  <p>
+    Добавлено: <strong>{{ import_result.created }}</strong>
+    из {{ import_result.total }}. Пропущено: {{ import_result.skipped }}.
+  </p>
+  {% if import_result.errors %}
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Строка</th><th>Причина</th></tr>
+      </thead>
+      <tbody>
+        {% for error in import_result.errors %}
+        <tr><td>{{ error.line }}</td><td>{{ error.message }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="hint">Ошибок нет — все строки загружены.</p>
+  {% endif %}
+  <p><a class="button secondary" href="/app/people">К списку</a></p>
+</div>
+{% endif %}
+
 <div class="card">
   <form method="get" action="/app/people" class="grid">
     <label class="field wide">
@@ -38,7 +65,7 @@
     <label class="field">
       <span>Клуб</span>
       <select name="club_id">
-        {% for club in clubs %}
+        {% for club in form_clubs %}
         <option value="{{ club.id }}" {{ 'selected' if selected_club_id == club.id }}>{{ club.name }}</option>
         {% endfor %}
       </select>
@@ -84,6 +111,41 @@
     </label>
 
     <button type="submit">Добавить</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Массовая загрузка</h2>
+  <p class="hint">
+    Загрузите CSV-файл: обязательные колонки — «Фамилия», «Имя»,
+    «Телефон». Люди добавляются туристами в выбранный клуб. Телефоны
+    можно писать как «+7 999 123-45-67», «8 999 123-45-67» или
+    «79991234567» — при загрузке они приводятся к виду +7…
+  </p>
+  <p>
+    <a class="button secondary" href="/app/people/import-template">
+      Скачать шаблон
+    </a>
+  </p>
+  <form method="post" action="/app/people/import"
+        enctype="multipart/form-data" class="issue-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label class="field">
+      <span>Клуб</span>
+      <select name="club_id">
+        {% for club in form_clubs %}
+        <option value="{{ club.id }}" {{ 'selected' if selected_club_id == club.id }}>{{ club.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="field wide">
+      <span>Файл CSV</span>
+      <input type="file" name="file" accept=".csv,text/csv" required>
+    </label>
+
+    <button type="submit">Загрузить</button>
   </form>
 </div>
 {% else %}
