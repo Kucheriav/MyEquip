@@ -285,6 +285,25 @@ async def update_person(
     return redirect("/app/people", ok="person_updated")
 
 
+@router.post("/app/people/{person_id}/delete")
+async def delete_person(
+    request: Request,
+    person_id: int,
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    if not is_leader(user):
+        return redirect("/app/people", error="Удалять людей может только руководитель")
+
+    status_code, data = await bff.delete(
+        f"/api/users/{person_id}", auth.session_token(request))
+    if status_code != 204:
+        return redirect("/app/people", error=bff.error_detail(data))
+    return redirect("/app/people", ok="person_deleted")
+
+
 # ---------- clubs ----------
 @router.get("/app/clubs")
 async def clubs_page(

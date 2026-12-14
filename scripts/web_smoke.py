@@ -327,6 +327,10 @@ def main():
     expect("people page renders", people_page, 200)
     check("people page lists the club member", "Турист" in people_page.text)
     check("people page offers the add form", "Добавить туриста" in people_page.text)
+    check("leader sees the delete-user action",
+          "/app/people/" in people_page.text
+          and "/delete" in people_page.text
+          and "Удалить" in people_page.text)
 
     empty_people = browser.get(
         f"{BASE_URL}/app/people", params={"q": "", "club_id": ""})
@@ -373,6 +377,24 @@ def main():
     person_after = api.get(f"{BASE_URL}/api/users/{new_person_id}", headers=auth).json()
     check("person changes are saved", person_after["surname"] == "Обновлённый"
           and person_after["status"] == "full", person_after)
+
+    delete_target = api.post(f"{BASE_URL}/api/users/", headers=auth, json={
+        "club_id": club_id, "name": "На удаление", "surname": "Тестовый",
+        "phone": f"+7444{STAMP[-7:]}", "status": "guest",
+    })
+    expect("create a person to test deletion", delete_target, 201)
+    delete_target_id = delete_target.json()["id"]
+    deleted = browser.post(
+        f"{BASE_URL}/app/people/{delete_target_id}/delete",
+        allow_redirects=False, data={"csrf_token": csrf},
+    )
+    check("leader deletes a person through the web UI",
+          deleted.status_code == 303
+          and "ok=person_deleted" in deleted.headers.get("location", ""),
+          f"{deleted.status_code} {deleted.headers.get('location')}")
+    check("deleted person is removed from the API",
+          api.get(f"{BASE_URL}/api/users/{delete_target_id}",
+                  headers=auth).status_code == 404)
 
     template = browser.get(f"{BASE_URL}/app/people/import-template")
     expect("people CSV template downloads", template, 200)
@@ -1420,6 +1442,22 @@ def main():
     sk_page = sk_browser.get(f"{BASE_URL}/app/items")
     expect("storekeeper sees the equipment page", sk_page, 200)
     check("storekeeper sees the club equipment", "Веб-рюкзак" in sk_page.text)
+    sk_people_page = sk_browser.get(f"{BASE_URL}/app/people")
+    check("storekeeper does not see delete-user actions",
+          sk_people_page.status_code == 200 and "/delete" not in sk_people_page.text,
+          sk_people_page.text[:400])
+    sk_delete = sk_browser.post(
+        f"{BASE_URL}/app/people/{new_person_id}/delete",
+        allow_redirects=False,
+        data={"csrf_token": sk_browser.cookies.get("myequip_csrf")},
+    )
+    delete_error = parse_qs(
+        urlparse(sk_delete.headers.get("location", "")).query
+    ).get("error", [])
+    check("storekeeper cannot delete a person",
+          sk_delete.status_code == 303
+          and delete_error == ["Удалять людей может только руководитель"],
+          f"{sk_delete.status_code} {sk_delete.headers.get('location')}")
     sk_units = sk_browser.get(f"{BASE_URL}/app/items", params={"view": "units"})
     check("storekeeper does not get delete buttons",
           sk_units.status_code == 200 and "/delete" not in sk_units.text,

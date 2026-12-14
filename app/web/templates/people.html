@@ -183,7 +183,15 @@
           <td><span class="badge {{ row.status }}">{{ translate_status(row.status) }}</span></td>
           <td>{{ translate_role(row.role) }}</td>
           {% if is_leader %}
-          <td><a class="button secondary" href="/app/people/{{ row.id }}/edit">Изменить</a></td>
+          <td>
+            <a class="button secondary" href="/app/people/{{ row.id }}/edit">Изменить</a>
+            <form method="post" action="/app/people/{{ row.id }}/delete"
+                  style="display:inline"
+                  onsubmit="return confirm('Удалить аккаунт пользователя целиком, во всех клубах? Это действие необратимо.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="danger">Удалить</button>
+            </form>
+          </td>
           {% endif %}
         </tr>
         {% endfor %}
