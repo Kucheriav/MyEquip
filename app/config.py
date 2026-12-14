@@ -34,6 +34,8 @@ class Config(BaseSettings):
     DATA_DIR: str = "data"
     PHOTO_MAX_MB: int = 5
     PHOTO_MAX_PER_ITEM: int = 12
+    # First-run invite file. Docker sets this to a persistent volume.
+    INVITE_FILE: str = ""
 
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")

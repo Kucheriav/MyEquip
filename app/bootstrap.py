@@ -4,13 +4,14 @@ that the very first leader can register."""
 import logging
 import os
 
+from app.config import config
 from app.database import SessionLocal
 from app.models import User
 from app.services import invite_service
 
 logger = logging.getLogger("app.bootstrap")
 
-INVITE_FILE = os.path.join(
+INVITE_FILE = config.INVITE_FILE.strip() or os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "invite_code.txt",
 )
@@ -24,6 +25,7 @@ def bootstrap_invite_if_empty():
             return
 
         invite = invite_service.generate_code(db, created_by=None)
+        os.makedirs(os.path.dirname(os.path.abspath(INVITE_FILE)), exist_ok=True)
         with open(INVITE_FILE, "w", encoding="utf-8") as f:
             f.write(
                 "MyEquip invite code (one-time, for the first leader registration)\n"

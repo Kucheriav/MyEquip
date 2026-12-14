@@ -41,6 +41,18 @@ cp .env.example .env                            # заполнить DB_* и с�
 .venv/bin/python scripts/web_smoke.py http://127.0.0.1:8001
 ```
 
+## Docker
+
+Приложение и MySQL можно запустить через Docker Compose:
+
+```bash
+cp .env.docker.example .env
+# заполнить секреты
+docker compose up -d --build
+```
+
+Подробно: [docs/docker.md](docs/docker.md).
+
 ## Деплой
 
 Пошаговая инструкция: [docs/deploy.md](docs/deploy.md). Схема БД
