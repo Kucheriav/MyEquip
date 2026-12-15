@@ -59,7 +59,7 @@ services:
     ports:
       - "443:8000"
     volumes:
-      - ssl:/certs:ro
+      - /opt/myequip/ssl:/certs:ro
       - uploads:/app/data
       - logs:/app/logs
       - instance:/app/instance
@@ -69,4 +69,4 @@ volumes:
   uploads:
   logs:
   instance:
-  ssl:
+

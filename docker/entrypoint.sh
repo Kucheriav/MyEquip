@@ -14,7 +14,7 @@
 #    --proxy-headers \
 #    --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
 
-#!/bin/sh
+##!/bin/sh
 set -eu
 
 # Wait for MySQL, then apply pending Alembic migrations before serving.
