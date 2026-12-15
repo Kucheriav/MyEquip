@@ -54,8 +54,8 @@ services:
       PHOTO_MAX_PER_ITEM: ${PHOTO_MAX_PER_ITEM:-12}
       UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
-      SSL_CERTFILE: /certs/certificate.crt
-      SSL_KEYFILE: /certs/certificate.key
+      SSL_CERTFILE: /ssl/certificate.crt
+      SSL_KEYFILE: /ssl/certificate.key
     ports:
       - "443:8000"
     volumes:
