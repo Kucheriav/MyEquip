@@ -9,8 +9,8 @@ from fastapi.responses import Response
 from app.config import config
 from app.web import auth, bff
 from app.web.common import (
-    PARAM_TYPES, PARAM_TYPE_LABELS, csrf_error, form_int, is_staff, led_clubs,
-    render, redirect,
+    PARAM_TYPES, PARAM_TYPE_LABELS, all_pages, csrf_error, form_int, is_staff,
+    led_clubs, render, redirect,
 )
 
 router = APIRouter(include_in_schema=False)
@@ -69,8 +69,8 @@ async def storages_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    code, storages = await bff.get("/api/storages/", token)
-    _, clubs = await bff.get("/api/clubs/", token)
+    storages = await all_pages("/api/storages/", token)
+    clubs = await all_pages("/api/clubs/", token)
 
     storages = storages if isinstance(storages, list) else []
     clubs = clubs if isinstance(clubs, list) else []
@@ -85,7 +85,7 @@ async def storages_page(
     return render(
         request, "storages.html", user=user, active="storages",
         rows=rows, clubs=_led_club_list(user, clubs), led_ids=led_ids,
-        api_error=bff.error_detail(storages) if code >= 400 else None,
+        api_error=None,
     )
 
 
@@ -202,12 +202,11 @@ async def categories_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    _, clubs = await bff.get("/api/clubs/", token)
-    code, categories = await bff.get("/api/categories/", token)
-    _, all_parameters = await bff.get("/api/parameters/", token, limit=1000)
-    _, all_values = await bff.get("/api/values/", token, limit=1000)
-    _, library_assets = await bff.get(
-        "/api/media-assets/", token, limit=1000)
+    clubs = await all_pages("/api/clubs/", token)
+    categories = await all_pages("/api/categories/", token)
+    all_parameters = await all_pages("/api/parameters/", token)
+    all_values = await all_pages("/api/values/", token)
+    library_assets = await all_pages("/api/media-assets/", token)
 
     clubs = clubs if isinstance(clubs, list) else []
     categories = categories if isinstance(categories, list) else []
@@ -287,7 +286,7 @@ async def categories_page(
         selected_has_own_standard=bool(
             selected_category and selected_category.get("standard_asset_id")),
         max_photo_mb=config.PHOTO_MAX_MB,
-        api_error=bff.error_detail(categories) if code >= 400 else None,
+        api_error=None,
     )
 
 
@@ -439,7 +438,7 @@ async def attach_parameter(
 
     # Reuse a parameter with the same name; create it (with its variants)
     # only when it does not exist yet - same rule as the desktop client.
-    _, parameters = await bff.get("/api/parameters/", token, limit=1000)
+    parameters = await all_pages("/api/parameters/", token)
     existing = next(
         (p for p in parameters or [] if p["name"].lower() == name.strip().lower()),
         None,
@@ -636,9 +635,9 @@ async def properties_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    _, parameters = await bff.get("/api/parameters/", token, limit=1000)
+    parameters = await all_pages("/api/parameters/", token)
     _, usage = await bff.get("/api/parameters/usage", token)
-    _, values = await bff.get("/api/values/", token, limit=1000)
+    values = await all_pages("/api/values/", token)
     usage_by_id = {
         entry.get("parameter_id"): entry for entry in _as_list(usage)
     }

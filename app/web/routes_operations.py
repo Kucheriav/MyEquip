@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from app.web import auth, bff
 from app.web.common import (
     all_pages, club_staff, club_storages, csrf_error, fio, form_int, is_staff,
-    page_request, pager, render, redirect,
+    render, redirect,
 )
 
 router = APIRouter(include_in_schema=False)
@@ -98,13 +98,11 @@ async def transfers_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    page, skip, limit = page_request(request)
-    _, items = await bff.get("/api/items/", token, limit=1000)
-    _, storages = await bff.get("/api/storages/", token, limit=1000)
-    _, users = await bff.get("/api/users/", token, limit=1000)
+    items = await all_pages("/api/items/", token)
+    storages = await all_pages("/api/storages/", token)
+    users = await all_pages("/api/users/", token)
     categories = await all_pages("/api/categories/", token)
-    _, transfers = await bff.get(
-        "/api/transfers/", token, skip=skip, limit=limit)
+    transfers = await all_pages("/api/transfers/", token)
 
     items = items if isinstance(items, list) else []
     storages = storages if isinstance(storages, list) else []
@@ -114,7 +112,7 @@ async def transfers_page(
     items_by_id = {item["id"]: item for item in items}
     storage_names = {storage["id"]: storage["name"] for storage in storages}
     user_names = {entry["id"]: fio(entry) for entry in users}
-    _, clubs = await bff.get("/api/clubs/", token)
+    clubs = await all_pages("/api/clubs/", token)
     club_names = {club["id"]: club["name"] for club in (clubs or [])}
     category_names = {category["id"]: category.get("title", "")
                       for category in categories}
@@ -129,9 +127,8 @@ async def transfers_page(
     selected_group = transfer_groups[0] if transfer_groups else None
     batch_targets = _group_targets(selected_group, storages)
 
-    pager_data = pager(transfers, page, "/app/transfers")
     rows = []
-    for record in pager_data["rows"]:
+    for record in transfers:
         item = items_by_id.get(record["item_id"], {})
         rows.append({
             **record,
@@ -148,7 +145,7 @@ async def transfers_page(
         items=items, selected_item=selected_item, targets=targets,
         from_name=storage_names.get(selected_item.get("storage_id"), "")
         if selected_item else "",
-        storage_names=storage_names, rows=rows, pager=pager_data,
+        storage_names=storage_names, rows=rows,
         transfer_groups=transfer_groups, selected_group=selected_group,
         batch_targets=batch_targets,
         today=date.today().isoformat(),
@@ -295,11 +292,9 @@ async def breakdowns_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    page, skip, limit = page_request(request)
-    _, items = await bff.get("/api/items/", token, limit=1000)
-    _, users = await bff.get("/api/users/", token, limit=1000)
-    _, breakdowns = await bff.get(
-        "/api/breakdowns/", token, skip=skip, limit=limit)
+    items = await all_pages("/api/items/", token)
+    users = await all_pages("/api/users/", token)
+    breakdowns = await all_pages("/api/breakdowns/", token)
 
     items = items if isinstance(items, list) else []
     users = users if isinstance(users, list) else []
@@ -313,9 +308,8 @@ async def breakdowns_page(
         selected_item = items[0]
     repairers = club_staff(users, selected_item.get("club_id") if selected_item else None)
 
-    pager_data = pager(breakdowns, page, "/app/breakdowns")
     rows = []
-    for record in pager_data["rows"]:
+    for record in breakdowns:
         rows.append({
             **record,
             "item_name": items_by_id.get(record["item_id"], {}).get("name", ""),
@@ -325,7 +319,7 @@ async def breakdowns_page(
     return render(
         request, "breakdowns.html", user=user, active="breakdowns",
         items=items, selected_item=selected_item, repairers=repairers,
-        rows=rows, pager=pager_data, today=date.today().isoformat(),
+        rows=rows, today=date.today().isoformat(),
     )
 
 

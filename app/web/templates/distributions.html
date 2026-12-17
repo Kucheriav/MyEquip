@@ -4,34 +4,25 @@
 <h1>Выдачи</h1>
 
 <div class="tabs">
-  <a class="tab {{ 'active' if view != 'active' }}" href="/app/distributions">История</a>
-  <a class="tab {{ 'active' if view == 'active' }}" href="/app/distributions?view=active">Выдано сейчас</a>
+  <a class="tab {{ 'active' if view == 'active' }}" href="/app/distributions">Выдано сейчас</a>
+  <a class="tab {{ 'active' if view == 'history' }}" href="/app/distributions?view=history">История</a>
 </div>
 
 <div class="card">
   <div class="card-head">
     <div>
-      <h2 style="margin:0">Выдать снаряжение</h2>
-      <p class="hint" style="margin:6px 0 0">
-        Выдача перенесена в раздел «Снаряжение»: там можно найти вещь
-        фильтром или поиском, отметить нужные экземпляры и выдать их.
-        Здесь остаётся журнал выдач и возвраты.
-      </p>
-    </div>
-    <div class="grid">
-      <a class="button" href="/app/items?status=available&view=units">
-        Выдать поштучно
+        <h2 style="margin:0">Новая выдача</h2>
+        <p class="hint" style="margin:6px 0 0">
+        Выберите конкретные экземпляры в разделе «Снаряжение». Здесь можно
+        проверить, что выдано сейчас, принять возврат и посмотреть историю.
+        </p>
+      </div>
+      <div class="grid">
+        <a class="button" href="/app/items?status=available&view=units">
+        Выбрать экземпляры
       </a>
-      <a class="button secondary" href="/app/items?status=available&view=groups">
-        Выдать количеством
-      </a>
+      </div>
     </div>
-  </div>
-  <p class="hint">
-    «Поштучно» — когда важно, какая именно единица уходит (палатка, рюкзак).
-    «Количеством» — для одинаковых мелочей вроде карабинов: система сама
-    выберет нужное число доступных единиц.
-  </p>
 </div>
 
 {% if view == 'active' %}
@@ -70,7 +61,7 @@
   </form>
 
   <div class="scroll">
-    <table>
+    <table data-table-tools="distributions-active">
       <thead>
         <tr>
           <th><span class="hint">Выбрать</span></th>
@@ -138,7 +129,7 @@
   <h2>История выдачи</h2>
   {% if rows %}
   <div class="scroll">
-    <table>
+    <table data-table-tools="distributions-history">
       <thead>
         <tr>
           <th>ID</th>
@@ -188,7 +179,6 @@
   {% else %}
   <p class="empty">Выдач пока не было.</p>
   {% endif %}
-  {% if pager %}{% include "_pager.html" %}{% endif %}
 </div>
 {% endif %}
 {% endblock %}

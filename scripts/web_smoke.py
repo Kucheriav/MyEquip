@@ -161,6 +161,9 @@ def main():
     # ---------- 3. Issue exact units from the equipment list ----------
     dist_page = browser.get(f"{BASE_URL}/app/distributions")
     expect("distributions page renders", dist_page, 200)
+    check("active issues are the default distributions view",
+          "Выдано сейчас:" in dist_page.text
+          and 'class="tab active" href="/app/distributions"' in dist_page.text)
     check("the journal links to the equipment list for issuing",
           "/app/items?status=available&amp;view=units" in dist_page.text
           or "/app/items?status=available&view=units" in dist_page.text,
@@ -182,6 +185,16 @@ def main():
           and "Выдать отмеченные" in issue_page.text
           and "issue-dialog" in issue_page.text,
           issue_page.text[:400])
+    default_items_page = browser.get(f"{BASE_URL}/app/items")
+    check("equipment opens in the exact-unit view",
+          'data-table-tools="items-units"' in default_items_page.text
+          and 'data-table-tools="items-groups"' not in default_items_page.text)
+    model_summary_page = browser.get(
+        f"{BASE_URL}/app/items", params={"view": "groups"})
+    check("model summary does not issue arbitrary units",
+          'data-table-tools="items-groups"' in model_summary_page.text
+          and "data-group-key" not in model_summary_page.text
+          and "issueGroup" not in model_summary_page.text)
 
     # A duplicated item_id must not issue the same unit twice.
     issued = browser.post(f"{BASE_URL}/app/distributions/units", allow_redirects=False, data={
@@ -233,7 +246,8 @@ def main():
           and item_after_return["storage_id"] == storage2["id"],
           item_after_return)
 
-    text_page = browser.get(f"{BASE_URL}/app/distributions")
+    text_page = browser.get(
+        f"{BASE_URL}/app/distributions", params={"view": "history"})
     check("history shows the returned status in Russian", "Возвращён" in text_page.text)
 
     # ---------- 5. Transfers through the web form ----------
@@ -1203,7 +1217,8 @@ def main():
         f"{BASE_URL}/app/items", params={"view": "groups", "q": batch_model})
     check("the grouped list shows the model and its units",
           batch_model in groups_page.text and "3" in groups_page.text
-          and "Экземпляры" in groups_page.text, groups_page.text[:300])
+          and "Показать экземпляры" in groups_page.text,
+          groups_page.text[:300])
 
     units_page = browser.get(
         f"{BASE_URL}/app/items", params={"view": "units", "model": batch_model})
@@ -1390,10 +1405,15 @@ def main():
     check("empty people search shows the empty state",
           "Людей пока нет" in people_miss.text)
 
-    second_page = browser.get(f"{BASE_URL}/app/items", params={"page": 2})
-    expect("second page renders", second_page, 200)
-    check("pagination moves to the second page",
-          "Страница 2" in second_page.text and "Назад" in second_page.text)
+    check("item list exposes column controls",
+          'data-table-tools="items-units"' in search_hit.text)
+    table_tools = browser.get(f"{BASE_URL}/static/table-tools.js")
+    expect("table tools script is served", table_tools, 200)
+    check("table tools implement column filters, sorting and pagination",
+          "Фильтр по столбцу" in table_tools.text
+          and "По возрастанию" in table_tools.text
+          and "По убыванию" in table_tools.text
+          and "Страница " in table_tools.text)
 
     # ---------- 10b. Mobile layout hooks ----------
     check("pages declare a mobile viewport", 'name="viewport"' in search_hit.text)
@@ -1408,6 +1428,8 @@ def main():
     check("list tables mark the name column",
           'class="col-name"' in search_hit.text
           and 'class="col-name"' in people_hit.text)
+    check("people list exposes column controls",
+          'data-table-tools="people"' in people_hit.text)
 
     # ---------- 11. Protection ----------
     no_csrf = browser.post(f"{BASE_URL}/app/distributions", allow_redirects=False, data={

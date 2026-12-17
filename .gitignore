@@ -7,3 +7,4 @@ logs/
 data/
 invite_code.txt
 backups/
+*.sql

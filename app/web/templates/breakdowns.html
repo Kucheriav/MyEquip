@@ -48,7 +48,7 @@
   <h2>Список поломок</h2>
   {% if rows %}
   <div class="scroll">
-    <table>
+    <table data-table-tools="breakdowns">
       <thead>
         <tr>
           <th>ID</th>
@@ -95,6 +95,5 @@
   {% else %}
   <p class="empty">Поломок пока не было.</p>
   {% endif %}
-  {% include "_pager.html" %}
 </div>
 {% endblock %}

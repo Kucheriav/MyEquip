@@ -67,7 +67,7 @@
   {% if api_error %}<div class="flash error">{{ api_error }}</div>{% endif %}
   {% if rows %}
   <div class="scroll">
-    <table>
+    <table data-table-tools="categories">
       <thead>
         <tr><th>ID</th><th>Название</th><th>Клуб</th><th>Родитель</th><th>Стандартное фото</th><th></th></tr>
       </thead>
@@ -181,7 +181,7 @@
   </p>
   {% if catalog %}
   <div class="scroll">
-    <table>
+    <table data-table-tools="category-properties">
       <thead>
         <tr><th>Свойство</th><th>Тип</th><th>Варианты</th><th>Статус</th><th></th></tr>
       </thead>

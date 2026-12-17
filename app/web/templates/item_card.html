@@ -45,11 +45,14 @@
     <div class="card">
       <h2>Свойства</h2>
       {% if properties %}
-      <table>
+      <table data-table-tools="item-properties">
+        <thead>
+          <tr><th>Свойство</th><th>Значение</th></tr>
+        </thead>
         <tbody>
           {% for prop in properties %}
           <tr>
-            <th style="width:40%">{{ prop.name }}</th>
+            <td style="width:40%">{{ prop.name }}</td>
             <td>{{ prop.value or '—' }}</td>
           </tr>
           {% endfor %}
@@ -85,7 +88,7 @@
     <div class="card">
       <h2>История выдач</h2>
       <div class="scroll">
-        <table>
+        <table data-table-tools="item-distributions">
           <thead>
             <tr>
               <th>Дата</th>
@@ -125,7 +128,7 @@
     <div class="card">
       <h2>Перемещения</h2>
       <div class="scroll">
-        <table>
+        <table data-table-tools="item-transfers">
           <thead>
             <tr>
               <th>Дата</th>
@@ -157,7 +160,7 @@
     <div class="card">
       <h2>Поломки</h2>
       <div class="scroll">
-        <table>
+        <table data-table-tools="item-breakdowns">
           <thead>
             <tr>
               <th>Дата</th>

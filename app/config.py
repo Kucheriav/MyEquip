@@ -1,9 +1,12 @@
 import os
 import logging
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger("app.config")
+
+MIN_SECRET_KEY_LENGTH = 32
 
 
 class Config(BaseSettings):
@@ -15,9 +18,12 @@ class Config(BaseSettings):
     PASSWORD_SALT: str
     BOT_API_KEY: str = ""
     # Auth settings
-    SECRET_KEY: str = "dev-secret-change-me"
-    AUTH_ENABLED: bool = False
+    SECRET_KEY: str
+    AUTH_ENABLED: bool = True
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
+    # Comma-separated origins allowed to call the API from a browser.
+    # Empty: no CORS (the web UI is same-origin; the GUI uses plain HTTP).
+    CORS_ORIGINS: str = ""
     # Web UI: mark the session cookie Secure when served over HTTPS
     WEB_COOKIE_SECURE: bool = False
     # File logging
@@ -40,6 +46,20 @@ class Config(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
     )
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def _secret_key_strong(cls, value: str) -> str:
+        if len(value) < MIN_SECRET_KEY_LENGTH or value.startswith("dev-secret"):
+            raise ValueError(
+                f"SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} random "
+                "characters; generate one with: python -c \"import secrets; "
+                "print(secrets.token_urlsafe(48))\""
+            )
+        return value
+
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     def get_db_url(self):
         s = f"mysql+pymysql://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"

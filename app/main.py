@@ -29,14 +29,16 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Add CORS middleware (any local client: PyQt GUI, future web frontend)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# CORS is opt-in: only the origins listed in CORS_ORIGINS may call the API
+# from a browser. The web UI is same-origin and the GUI is not a browser.
+if config.cors_origins():
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.cors_origins(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 # Paths that are noisy (probes, static files) or not ours at all
 UNLOGGED_PATHS = ("/health", "/favicon.ico")

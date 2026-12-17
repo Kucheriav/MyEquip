@@ -99,7 +99,7 @@
   <h2>История перемещений</h2>
   {% if rows %}
   <div class="scroll">
-    <table>
+    <table data-table-tools="transfers-history">
       <thead>
         <tr>
           <th>ID</th>
@@ -133,6 +133,5 @@
   {% else %}
   <p class="empty">Перемещений пока не было.</p>
   {% endif %}
-  {% include "_pager.html" %}
 </div>
 {% endblock %}

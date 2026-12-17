@@ -9,8 +9,8 @@ from fastapi.responses import Response
 from app import labels
 from app.web import auth, bff, user_import
 from app.web.common import (
-    USER_STATUSES, csrf_error, fio, is_leader, is_staff, led_clubs, page_request,
-    pager, query_int, render, redirect,
+    USER_STATUSES, all_pages, csrf_error, fio, is_leader, is_staff, led_clubs,
+    query_int, render, redirect,
 )
 
 router = APIRouter(include_in_schema=False)
@@ -38,17 +38,16 @@ async def _people_context(
 ) -> dict:
     """Everything the people page needs, shared by GET and the CSV import."""
     token = auth.session_token(request)
-    page, skip, limit = page_request(request)
-    _, clubs = await bff.get("/api/clubs/", token)
-    code, users = await bff.get(
-        "/api/users/", token, club_id=club_id, q=q, skip=skip, limit=limit)
+    clubs = await all_pages("/api/clubs/", token)
+    users = await all_pages(
+        "/api/users/", token, club_id=club_id, q=q)
 
     clubs = clubs if isinstance(clubs, list) else []
     clubs = _staff_clubs(user, clubs)
     users = users if isinstance(users, list) else []
     club_names = {club["id"]: club["name"] for club in clubs}
 
-    pager_data = pager(users, page, "/app/people", q=q, club_id=club_id)
+    pager_data = {"rows": users, "page": 1, "count": len(users)}
     rows = []
     for entry in pager_data["rows"]:
         memberships = entry.get("memberships") or []
@@ -68,7 +67,7 @@ async def _people_context(
         "form_clubs": form_clubs or clubs, "club_names": club_names,
         "led_club_ids": led_ids, "statuses": USER_STATUSES,
         "selected_club_id": club_id, "q": q or "",
-        "api_error": bff.error_detail(users) if code >= 400 else None,
+        "api_error": None,
     }
 
 
@@ -236,7 +235,7 @@ async def edit_person_page(
     if code != 200 or not isinstance(person, dict):
         return redirect("/app/people", error=bff.error_detail(person, "Человек не найден"))
 
-    _, clubs = await bff.get("/api/clubs/", token)
+    clubs = await all_pages("/api/clubs/", token)
     club_names = {club["id"]: club["name"] for club in (clubs or [])}
     memberships = ", ".join(
         f"{club_names.get(m.get('club_id'), 'клуб')} — {labels.translate_role(m.get('role'))}"
@@ -314,7 +313,7 @@ async def clubs_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    code, clubs = await bff.get("/api/clubs/", token)
+    clubs = await all_pages("/api/clubs/", token)
     clubs = clubs if isinstance(clubs, list) else []
 
     rows = []
@@ -331,7 +330,7 @@ async def clubs_page(
 
     return render(
         request, "clubs.html", user=user, active="clubs", rows=rows,
-        api_error=bff.error_detail(clubs) if code >= 400 else None,
+        api_error=None,
     )
 
 
@@ -368,13 +367,11 @@ async def team_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    _, clubs = await bff.get("/api/clubs/", token)
-    _, users = await bff.get("/api/users/", token)
-    _, invites = await bff.get("/api/invites/", token)
+    clubs = await all_pages("/api/clubs/", token)
+    users = await all_pages("/api/users/", token)
 
     clubs = clubs if isinstance(clubs, list) else []
     users = users if isinstance(users, list) else []
-    invites = invites if isinstance(invites, list) else []
 
     led_ids = led_clubs(user)
     led = [club for club in clubs if club["id"] in led_ids]
@@ -387,6 +384,8 @@ async def team_page(
             f"/api/clubs/{selected_club_id}/members", token)
         members = members if isinstance(members, list) else []
 
+    _, invites = await bff.get("/api/invites/", token)
+    invites = invites if isinstance(invites, list) else []
     storekeepers = [member for member in members if member.get("role") == "storekeeper"]
 
     # Do not offer to demote a leader of the selected club to storekeeper

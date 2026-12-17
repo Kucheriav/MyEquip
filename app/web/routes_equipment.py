@@ -14,7 +14,7 @@ from app.web import auth, bff
 from app.web.common import (
     ACTIVE_DISTRIBUTION_STATUSES, ITEM_STATUSES, active_by_item, all_pages,
     club_members, club_storages, csrf_error, fio, form_int, is_staff,
-    overdue_days, page_request, pager, query_int, render, redirect, safe_next,
+    overdue_days, query_int, render, redirect, safe_next,
     with_query,
 )
 from app.web.export import (
@@ -283,7 +283,7 @@ async def items_page(
     storage_id: Optional[str] = None,
     status: Optional[str] = None,
     model: Optional[str] = None,
-    view: str = "groups",
+    view: str = "units",
     q: Optional[str] = None,
 ):
     if not is_staff(user):
@@ -293,15 +293,15 @@ async def items_page(
     club_id = query_int(club_id)
     storage_id = query_int(storage_id)
 
-    view = "units" if view == "units" else "groups"
+    view = "groups" if view == "groups" else "units"
     token = auth.session_token(request)
-    page, skip, limit = page_request(request)
-    _, clubs = await bff.get("/api/clubs/", token)
-    _, storages = await bff.get("/api/storages/", token)
-    _, categories = await bff.get("/api/categories/", token)
+    page = 1
+    clubs = await all_pages("/api/clubs/", token)
+    storages = await all_pages("/api/storages/", token)
+    categories = await all_pages("/api/categories/", token)
     _, covers = await bff.get("/api/item-photos/covers", token)
     _, active = await bff.get("/api/distributions/active/", token)
-    _, users = await bff.get("/api/users/", token, limit=1000)
+    users = await all_pages("/api/users/", token)
 
     users_list = _as_list(users)
     members_by_club = {
@@ -333,10 +333,9 @@ async def items_page(
     return_url = with_query("/app/items", view=view, page=page, **filters)
 
     if view == "units":
-        _, item_parameters = await bff.get(
-            "/api/item-parameters/", token, limit=1000)
-        _, parameters = await bff.get("/api/parameters/", token)
-        _, values = await bff.get("/api/values/", token)
+        item_parameters = await all_pages("/api/item-parameters/", token)
+        parameters = await all_pages("/api/parameters/", token)
+        values = await all_pages("/api/values/", token)
 
         parameter_names = {p["id"]: p["name"] for p in parameters or []}
         value_texts = {v["id"]: v["value"] for v in values or []}
@@ -347,14 +346,13 @@ async def items_page(
             for item_id, pairs in property_pairs.items()
         }
 
-        code, raw_items = await bff.get(
-            "/api/items/", token, **filters, skip=skip, limit=limit)
+        raw_items = await all_pages("/api/items/", token, **filters)
         items = raw_items if isinstance(raw_items, list) else []
-        pager_data = pager(items, page, "/app/items", view="units", **filters)
+        pager_data = {"page": 1, "count": len(items)}
 
         return render(
             request, "items.html", user=user, active="items", view="units",
-            items=pager_data["rows"], pager=pager_data,
+            items=items, pager=pager_data,
             clubs=clubs or [], storages=storages or [], statuses=ITEM_STATUSES,
             club_names=club_names, storage_names=storage_names,
             category_names=category_names, props_by_item=props_by_item,
@@ -364,19 +362,18 @@ async def items_page(
             export_json_url=with_query(
                 "/app/items/export", format="json", **export_params),
             filters=filters, q=q or "",
-            api_error=bff.error_detail(raw_items) if code >= 400 else None,
+            api_error=None,
             groups_view_url=groups_view_url, units_view_url=units_view_url,
             return_url=return_url, members_by_club=members_by_club,
             default_expiration=default_expiration,
         )
 
-    code, raw_groups = await bff.get(
-        "/api/items/groups", token, **filters, skip=skip, limit=limit)
+    raw_groups = await all_pages("/api/items/groups", token, **filters)
     groups = raw_groups if isinstance(raw_groups, list) else []
-    pager_data = pager(groups, page, "/app/items", view="groups", **filters)
+    pager_data = {"page": 1, "count": len(groups)}
 
     rows = []
-    for group in pager_data["rows"]:
+    for group in groups:
         units_url = with_query(
             "/app/items", view="units",
             club_id=group["club_id"], category_id=group["category_id"],
@@ -404,7 +401,7 @@ async def items_page(
         export_json_url=with_query(
             "/app/items/export", format="json", **export_params),
         filters=filters, q=q or "",
-        api_error=bff.error_detail(raw_groups) if code >= 400 else None,
+        api_error=None,
         groups_view_url=groups_view_url, units_view_url=units_view_url,
         return_url=return_url, members_by_club=members_by_club,
         default_expiration=default_expiration,
@@ -487,8 +484,7 @@ async def distributions_page(
         return render(request, "tourist.html", user=user)
 
     token = auth.session_token(request)
-    page, skip, limit = page_request(request)
-    view = "active" if view == "active" else "history"
+    view = "history" if view == "history" else "active"
     clubs = await all_pages("/api/clubs/", token)
     storages = await all_pages("/api/storages/", token)
     items = await all_pages("/api/items/", token)
@@ -501,7 +497,6 @@ async def distributions_page(
     user_names = {
         entry_id: fio(entry) for entry_id, entry in users_by_id.items()}
 
-    pager_data = None
     active_count = None
     overdue_count = 0
     if view == "active":
@@ -513,19 +508,16 @@ async def distributions_page(
         overdue_count = sum(1 for row in unit_rows if row["overdue_days"])
         rows = _group_active_rows(unit_rows)
     else:
-        _, distributions = await bff.get(
-            "/api/distributions/", token, skip=skip, limit=limit)
-        pager_data = pager(
-            _as_list(distributions), page, "/app/distributions")
+        distributions = await all_pages("/api/distributions/", token)
         rows = _distribution_rows(
-            pager_data["rows"], items_by_id, club_names, storage_names,
+            _as_list(distributions), items_by_id, club_names, storage_names,
             user_names, users_by_id, storages)
 
     return render(
         request, "distributions.html", user=user, active="distributions",
         view=view,
         club_names=club_names, storage_names=storage_names,
-        rows=rows, pager=pager_data,
+        rows=rows,
         active_count=active_count,
         overdue_count=overdue_count,
         export_csv_url=with_query(

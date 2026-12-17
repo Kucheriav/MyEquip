@@ -16,13 +16,14 @@
 </div>
 
 <div class="tabs">
-  <a class="tab {{ 'active' if view == 'groups' }}" href="{{ groups_view_url }}">По моделям</a>
   <a class="tab {{ 'active' if view == 'units' }}" href="{{ units_view_url }}">Поштучно</a>
+  <a class="tab {{ 'active' if view == 'groups' }}" href="{{ groups_view_url }}">Сводка по моделям</a>
 </div>
 
 {% if api_error %}<div class="flash error">{{ api_error }}</div>{% endif %}
 
 <div class="card">
+  <h2>Список снаряжения <span class="hint">· {{ pager.count }} записей</span></h2>
   <form method="get" action="/app/items" class="grid">
     <input type="hidden" name="view" value="{{ view }}">
     {% if filters.model %}<input type="hidden" name="model" value="{{ filters.model }}">{% endif %}
@@ -68,15 +69,11 @@
     <a href="/app/items?view={{ view }}&club_id={{ filters.club_id or '' }}&category_id=">Сбросить модель</a>
   </p>
   {% endif %}
-</div>
-
-<div class="card">
-  <h2>{% if pager.page > 1 %}Страница {{ pager.page }} · {% endif %}Показано: {{ pager.count }}</h2>
 
   {% if view == 'groups' %}
     {% if groups %}
     <div class="scroll">
-      <table>
+      <table data-table-tools="items-groups">
         <thead>
           <tr>
             <th class="col-name">Модель</th>
@@ -119,15 +116,7 @@
             <td>{{ group.lost }}</td>
             <td>
               <div class="row-actions">
-                {% if group.available %}
-                <button type="button" class="button"
-                        data-group-key="{{ group.club_id }}:{{ group.category_id }}:{{ group.model }}"
-                        data-group-club="{{ group.club_id }}"
-                        data-group-available="{{ group.available }}"
-                        data-group-label="{{ group.model }}"
-                        onclick="issueGroup(this)">Выдать</button>
-                {% endif %}
-                <a class="button secondary" href="{{ group.units_url }}">Экземпляры</a>
+                <a class="button secondary" href="{{ group.units_url }}">Показать экземпляры</a>
                 <form method="post" action="/app/items/{{ group.sample_item_id }}/duplicate" class="inline-form">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="next" value="{{ return_url }}">
@@ -157,7 +146,7 @@
               onclick="openIssueUnits()" disabled>Выдать отмеченные</button>
     </div>
     <div class="scroll">
-      <table>
+      <table data-table-tools="items-units">
         <thead>
           <tr>
             <th class="select-cell"><span class="hint">Выбрать</span></th>
@@ -244,9 +233,9 @@
     <p class="empty">По этим условиям снаряжения нет.</p>
     {% endif %}
   {% endif %}
-  {% include "_pager.html" %}
 </div>
 
+{% if view == 'units' %}
 <dialog id="issue-dialog" class="modal">
   <form method="post" action="/app/distributions/units" id="issue-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -268,12 +257,6 @@
           {% endfor %}
           {% endfor %}
         </select>
-      </label>
-
-      <label class="field" id="issue-quantity-field" hidden>
-        <span>Количество</span>
-        <input type="number" name="quantity" id="issue-quantity"
-               min="1" value="1" disabled>
       </label>
 
       <label class="field">
@@ -304,8 +287,6 @@
   var lines = document.getElementById('issue-lines');
   var summary = document.getElementById('issue-summary');
   var getter = document.getElementById('issue-getter');
-  var quantityField = document.getElementById('issue-quantity-field');
-  var quantity = document.getElementById('issue-quantity');
   var selectedButton = document.getElementById('issue-selected-button');
 
   function updateSelectedButton() {
@@ -330,8 +311,6 @@
 
   function resetLines() {
     lines.innerHTML = '';
-    quantityField.hidden = true;
-    quantity.disabled = true;
   }
 
   function addHidden(name, value) {
@@ -393,21 +372,6 @@
     window.openIssueUnits();
   };
 
-  window.issueGroup = function (button) {
-    resetLines();
-    form.action = '/app/distributions';
-    addHidden('group', button.getAttribute('data-group-key'));
-    var available = button.getAttribute('data-group-available');
-    quantityField.hidden = false;
-    quantity.disabled = false;
-    quantity.max = available;
-    quantity.value = '1';
-    summary.textContent = button.getAttribute('data-group-label')
-      + ' — доступно ' + available + ' шт.';
-    filterGetters(button.getAttribute('data-group-club'));
-    openDialog();
-  };
-
   window.closeIssueDialog = function () {
     dialog.close();
   };
@@ -419,4 +383,5 @@
   updateSelectedButton();
 })();
 </script>
+{% endif %}
 {% endblock %}
