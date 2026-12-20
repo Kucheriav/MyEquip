@@ -6,7 +6,6 @@
 <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
   <div>
     <h2 style="margin:0">Учёт снаряжения</h2>
-    <p class="hint" style="margin:4px 0 0">Фильтры применяются к списку и к выгрузке.</p>
   </div>
   <div class="grid">
     <a class="button secondary" href="{{ export_csv_url }}">Excel (CSV)</a>
@@ -15,127 +14,25 @@
   </div>
 </div>
 
-<div class="tabs">
-  <a class="tab {{ 'active' if view == 'units' }}" href="{{ units_view_url }}">Поштучно</a>
-  <a class="tab {{ 'active' if view == 'groups' }}" href="{{ groups_view_url }}">Сводка по моделям</a>
-</div>
-
 {% if api_error %}<div class="flash error">{{ api_error }}</div>{% endif %}
 
 <div class="card">
   <h2>Список снаряжения <span class="hint">· {{ pager.count }} записей</span></h2>
-  <form method="get" action="/app/items" class="grid">
-    <input type="hidden" name="view" value="{{ view }}">
-    {% if filters.model %}<input type="hidden" name="model" value="{{ filters.model }}">{% endif %}
-    <label class="field wide">
-      <span>Поиск по названию, модели или серийному номеру</span>
-      <input type="search" name="q" value="{{ q }}" placeholder="Например: палатка">
-    </label>
-    <label class="field">
-      <span>Клуб</span>
-      <select name="club_id">
-        <option value="">Все клубы</option>
-        {% for club in clubs %}
-        <option value="{{ club.id }}" {{ 'selected' if filters.club_id == club.id }}>{{ club.name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label class="field">
-      <span>Склад</span>
-      <select name="storage_id">
-        <option value="">Все склады</option>
-        {% for storage in storages %}
-        <option value="{{ storage.id }}" {{ 'selected' if filters.storage_id == storage.id }}>{{ storage.name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label class="field">
-      <span>Статус</span>
-      <select name="status">
-        <option value="">Любой</option>
-        {% for status in statuses %}
-        <option value="{{ status }}" {{ 'selected' if filters.status == status }}>{{ translate_status(status) }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <div class="grid">
-      <button type="submit">Показать</button>
-      <a class="button secondary" href="/app/items?view={{ view }}">Сбросить</a>
-    </div>
-  </form>
-  {% if filters.model %}
-  <p class="hint">
-    Показаны только экземпляры модели «{{ filters.model }}».
-    <a href="/app/items?view={{ view }}&club_id={{ filters.club_id or '' }}&category_id=">Сбросить модель</a>
-  </p>
+
+  {% if model_chips %}
+  <div class="model-chips" role="group" aria-label="Фильтр по модели">
+    <button type="button" class="model-chip" data-table-filter="items-units"
+            data-filter-column="Модель" data-filter-value="">Все модели</button>
+    {% for chip in model_chips %}
+    <button type="button" class="model-chip" data-table-filter="items-units"
+            data-filter-column="Модель" data-filter-value="{{ chip.model }}">
+      {{ chip.model }}: {{ chip.available }} из {{ chip.total }} доступно
+    </button>
+    {% endfor %}
+  </div>
   {% endif %}
 
-  {% if view == 'groups' %}
-    {% if groups %}
-    <div class="scroll">
-      <table data-table-tools="items-groups">
-        <thead>
-          <tr>
-            <th class="col-name">Модель</th>
-            <th>Клуб</th>
-            <th>Категория</th>
-            <th>Всего</th>
-            <th>Доступно</th>
-            <th>Выдано</th>
-            <th>Ремонт</th>
-            <th>Потеряно</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for group in groups %}
-          <tr class="{{ 'overdue' if group.overdue_days }}">
-            <td class="col-name">
-              <div class="name-cell">
-                {% if group.photo_item_id %}
-                <img class="thumb"
-                     src="/app/items/{{ group.photo_item_id }}/photos/{{ cover_by_item[group.photo_item_id] }}/file"
-                     alt="" loading="lazy">
-                {% else %}
-                <span class="thumb placeholder" aria-hidden="true"></span>
-                {% endif %}
-                <div>
-                  <a href="{{ group.single_item_url or group.units_url }}">{{ group.model }}</a>
-                  {% if group.overdue_days %}
-                  <div><span class="badge overdue">{{ overdue_label }} · {{ group.overdue_days }} дн.</span></div>
-                  {% endif %}
-                </div>
-              </div>
-            </td>
-            <td>{{ group.club_name or '—' }}</td>
-            <td>{{ group.category_title or '—' }}</td>
-            <td>{{ group.total }}</td>
-            <td>{{ group.available }}</td>
-            <td>{{ group.issued }}</td>
-            <td>{{ group.maintenance }}</td>
-            <td>{{ group.lost }}</td>
-            <td>
-              <div class="row-actions">
-                <a class="button secondary" href="{{ group.units_url }}">Показать экземпляры</a>
-                <form method="post" action="/app/items/{{ group.sample_item_id }}/duplicate" class="inline-form">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <input type="hidden" name="next" value="{{ return_url }}">
-                  <input type="number" name="quantity" value="1" min="1" max="100"
-                         title="Сколько копий создать (свойства — у первой единицы модели)">
-                  <button type="submit" class="button secondary">Дублировать</button>
-                </form>
-              </div>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <p class="empty">По этим условиям снаряжения нет.</p>
-    {% endif %}
-  {% else %}
-    {% if items %}
+  {% if items %}
     <div class="issue-toolbar">
       <p class="hint">
         Отметьте доступные единицы и нажмите «Выдать отмеченные»: в окне
@@ -146,24 +43,26 @@
               onclick="openIssueUnits()" disabled>Выдать отмеченные</button>
     </div>
     <div class="scroll">
-      <table data-table-tools="items-units">
+      <table data-table-tools="items-units"
+             data-initial-filter-column="Модель"
+             data-initial-filter-value="{{ active_model }}">
         <thead>
           <tr>
             <th class="select-cell"><span class="hint">Выбрать</span></th>
-            <th>ID</th>
             <th class="col-name">Название</th>
             <th>Модель</th>
-            <th>Клуб</th>
+            {% if show_club %}<th>Клуб</th>{% endif %}
             <th>Категория</th>
             <th>Склад</th>
             <th>Статус</th>
-            <th>Серийный номер</th>
-            <th>Свойства</th>
+            <th>У кого</th>
+            <th>Вернуть до</th>
             <th></th>
           </tr>
         </thead>
         <tbody>
           {% for item in items %}
+          {% set issue = issued_by_item.get(item.id) %}
           <tr class="{{ 'overdue' if overdue_by_item.get(item.id) }}">
             <td class="select-cell">
               <input type="checkbox" class="issue-check"
@@ -173,7 +72,6 @@
                      aria-label="Выбрать «{{ item.name }}»"
                      {% if item.status != 'available' %}disabled{% endif %}>
             </td>
-            <td>{{ item.id }}</td>
             <td class="col-name">
               <div class="name-cell">
                 {% if cover_by_item.get(item.id) %}
@@ -183,11 +81,28 @@
                 {% else %}
                 <span class="thumb placeholder" aria-hidden="true"></span>
                 {% endif %}
-                <a href="/app/items/{{ item.id }}">{{ item.name }}</a>
+                <div class="name-text">
+                  <a href="/app/items/{{ item.id }}">{{ item.name }}</a>
+                  {% if item.serial_number %}
+                  <div class="hint">Серийный номер: {{ item.serial_number }}</div>
+                  {% endif %}
+                  {% set item_props = props_by_item.get(item.id) %}
+                  {% if item_props %}
+                  <details class="props-toggle">
+                    <summary>Свойства ({{ item_props|length }})</summary>
+                    <dl class="details props-list">
+                      {% for pair in item_props %}
+                      <dt>{{ pair.name }}</dt>
+                      <dd>{{ pair.value }}</dd>
+                      {% endfor %}
+                    </dl>
+                  </details>
+                  {% endif %}
+                </div>
               </div>
             </td>
             <td>{{ item.model or '—' }}</td>
-            <td>{{ club_names.get(item.club_id, '—') }}</td>
+            {% if show_club %}<td>{{ club_names.get(item.club_id, '—') }}</td>{% endif %}
             <td>{{ category_names.get(item.category_id, '—') }}</td>
             <td>{{ storage_names.get(item.storage_id, '—') }}</td>
             <td>
@@ -198,29 +113,16 @@
                 {% endif %}
               </div>
             </td>
-            <td>{{ item.serial_number or '—' }}</td>
-            <td class="hint">{{ props_by_item.get(item.id) or '—' }}</td>
+            <td>{{ issue.getter if issue else '—' }}</td>
+            <td data-sort="{{ issue.expiration_date if issue else '' }}">
+              {{ ru_date(issue.expiration_date) if issue and issue.expiration_date else '—' }}
+            </td>
             <td>
               <div class="row-actions">
                 {% if item.status == 'available' %}
                 <button type="button" class="button"
                         data-issue-item="{{ item.id }}"
                         onclick="issueOne(this)">Выдать</button>
-                {% endif %}
-                <a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a>
-                <form method="post" action="/app/items/{{ item.id }}/duplicate" class="inline-form">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <input type="hidden" name="next" value="{{ return_url }}">
-                  <input type="hidden" name="quantity" value="1">
-                  <button type="submit" class="button secondary">Дублировать</button>
-                </form>
-                {% if item.club_id in led_clubs %}
-                <form method="post" action="/app/items/{{ item.id }}/delete" class="inline-form"
-                      onsubmit="return confirm('Удалить эту единицу снаряжения? Действие нельзя отменить.');">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <input type="hidden" name="next" value="{{ return_url }}">
-                  <button type="submit" class="button danger">Удалить</button>
-                </form>
                 {% endif %}
               </div>
             </td>
@@ -232,10 +134,8 @@
     {% else %}
     <p class="empty">По этим условиям снаряжения нет.</p>
     {% endif %}
-  {% endif %}
 </div>
 
-{% if view == 'units' %}
 <dialog id="issue-dialog" class="modal">
   <form method="post" action="/app/distributions/units" id="issue-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -383,5 +283,4 @@
   updateSelectedButton();
 })();
 </script>
-{% endif %}
 {% endblock %}

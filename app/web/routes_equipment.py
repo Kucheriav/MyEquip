@@ -279,23 +279,12 @@ async def app_index():
 async def items_page(
     request: Request,
     user: dict = Depends(auth.require_user),
-    club_id: Optional[str] = None,
-    storage_id: Optional[str] = None,
-    status: Optional[str] = None,
     model: Optional[str] = None,
-    view: str = "units",
-    q: Optional[str] = None,
 ):
     if not is_staff(user):
         return render(request, "tourist.html", user=user)
 
-    # Empty <select> values arrive as "", not as a missing parameter.
-    club_id = query_int(club_id)
-    storage_id = query_int(storage_id)
-
-    view = "groups" if view == "groups" else "units"
     token = auth.session_token(request)
-    page = 1
     clubs = await all_pages("/api/clubs/", token)
     storages = await all_pages("/api/storages/", token)
     categories = await all_pages("/api/categories/", token)
@@ -323,87 +312,54 @@ async def items_page(
         if days:
             overdue_by_item[item_id] = days
 
-    filters = {
-        "club_id": club_id, "storage_id": storage_id, "status": status,
-        "model": model, "q": q,
-    }
-    export_params = dict(filters)
-    groups_view_url = with_query("/app/items", view="groups", **filters)
-    units_view_url = with_query("/app/items", view="units", **filters)
-    return_url = with_query("/app/items", view=view, page=page, **filters)
+    item_parameters = await all_pages("/api/item-parameters/", token)
+    parameters = await all_pages("/api/parameters/", token)
+    values = await all_pages("/api/values/", token)
 
-    if view == "units":
-        item_parameters = await all_pages("/api/item-parameters/", token)
-        parameters = await all_pages("/api/parameters/", token)
-        values = await all_pages("/api/values/", token)
+    parameter_names = {p["id"]: p["name"] for p in parameters or []}
+    value_texts = {v["id"]: v["value"] for v in values or []}
+    property_pairs = _property_pairs(
+        item_parameters or [], parameter_names, value_texts)
+    props_by_item = property_pairs
 
-        parameter_names = {p["id"]: p["name"] for p in parameters or []}
-        value_texts = {v["id"]: v["value"] for v in values or []}
-        property_pairs = _property_pairs(
-            item_parameters or [], parameter_names, value_texts)
-        props_by_item = {
-            item_id: _property_text(pairs)
-            for item_id, pairs in property_pairs.items()
+    users_by_id = {u["id"]: u for u in users_list}
+    issued_by_item = {
+        item_id: {
+            "getter": fio(users_by_id.get(issue.get("getter_id"))),
+            "expiration_date": issue.get("expiration_date") or "",
         }
+        for item_id, issue in active_by_item(_as_list(active)).items()
+    }
 
-        raw_items = await all_pages("/api/items/", token, **filters)
-        items = raw_items if isinstance(raw_items, list) else []
-        pager_data = {"page": 1, "count": len(items)}
+    raw_items = await all_pages("/api/items/", token)
+    items = raw_items if isinstance(raw_items, list) else []
+    pager_data = {"page": 1, "count": len(items)}
 
-        return render(
-            request, "items.html", user=user, active="items", view="units",
-            items=items, pager=pager_data,
-            clubs=clubs or [], storages=storages or [], statuses=ITEM_STATUSES,
-            club_names=club_names, storage_names=storage_names,
-            category_names=category_names, props_by_item=props_by_item,
-            cover_by_item=cover_by_item, overdue_by_item=overdue_by_item,
-            export_csv_url=with_query(
-                "/app/items/export", format="csv", **export_params),
-            export_json_url=with_query(
-                "/app/items/export", format="json", **export_params),
-            filters=filters, q=q or "",
-            api_error=None,
-            groups_view_url=groups_view_url, units_view_url=units_view_url,
-            return_url=return_url, members_by_club=members_by_club,
-            default_expiration=default_expiration,
-        )
-
-    raw_groups = await all_pages("/api/items/groups", token, **filters)
-    groups = raw_groups if isinstance(raw_groups, list) else []
-    pager_data = {"page": 1, "count": len(groups)}
-
-    rows = []
-    for group in groups:
-        units_url = with_query(
-            "/app/items", view="units",
-            club_id=group["club_id"], category_id=group["category_id"],
-            model=group["model"], status=status, storage_id=storage_id, q=q)
-        rows.append({
-            **group,
-            "club_name": club_names.get(group["club_id"], ""),
-            "category_title": category_names.get(group["category_id"], ""),
-            "photo_item_id": (group["sample_item_id"]
-                              if cover_by_item.get(group["sample_item_id"])
-                              else None),
-            "units_url": units_url,
-            "overdue_days": overdue_by_item.get(group["sample_item_id"], 0),
-            "single_item_url": (f"/app/items/{group['sample_item_id']}"
-                                if group["total"] == 1 else None),
-        })
+    model_chips = {}
+    for item in items:
+        name = item.get("model") or ""
+        if not name:
+            continue
+        chip = model_chips.setdefault(
+            name, {"model": name, "total": 0, "available": 0})
+        chip["total"] += 1
+        if item.get("status") == "available":
+            chip["available"] += 1
 
     return render(
-        request, "items.html", user=user, active="items", view="groups",
-        groups=rows, pager=pager_data,
-        clubs=clubs or [], storages=storages or [], statuses=ITEM_STATUSES,
-        cover_by_item=cover_by_item,
-        export_csv_url=with_query(
-            "/app/items/export", format="csv", **export_params),
-        export_json_url=with_query(
-            "/app/items/export", format="json", **export_params),
-        filters=filters, q=q or "",
+        request, "items.html", user=user, active="items",
+        items=items, pager=pager_data,
+        club_names=club_names, storage_names=storage_names,
+        category_names=category_names, props_by_item=props_by_item,
+        cover_by_item=cover_by_item, overdue_by_item=overdue_by_item,
+        issued_by_item=issued_by_item,
+        model_chips=[model_chips[name] for name in sorted(model_chips, key=str.lower)],
+        active_model=model or "",
+        show_club=len(clubs or []) > 1,
+        export_csv_url="/app/items/export?format=csv",
+        export_json_url="/app/items/export?format=json",
         api_error=None,
-        groups_view_url=groups_view_url, units_view_url=units_view_url,
-        return_url=return_url, members_by_club=members_by_club,
+        return_url="/app/items", members_by_club=members_by_club,
         default_expiration=default_expiration,
     )
 
@@ -1056,7 +1012,7 @@ async def delete_item(
         f"/api/items/{item_id}", auth.session_token(request))
     if status_code not in (200, 204):
         return redirect(target, error=bff.error_detail(data))
-    return redirect(target, ok="item_deleted")
+    return redirect("/app/items", ok="item_deleted")
 
 
 @router.post("/app/items/{item_id}")
@@ -1169,9 +1125,10 @@ async def item_card_page(
         (row for row in distributions
          if row.get("status") in ACTIVE_DISTRIBUTION_STATUSES), None)
 
+    has_history = bool(distributions or _as_list(transfers) or _as_list(breakdowns))
     return render(
         request, "item_card.html", user=user, active="items",
-        item=item,
+        item=item, has_history=has_history,
         club_name=next(
             (club["name"] for club in _as_list(clubs)
              if club["id"] == item["club_id"]), ""),

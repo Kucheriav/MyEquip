@@ -12,7 +12,10 @@
 {% if user %}
 <header class="topbar">
   <a class="brand" href="/app/items">MyEquip</a>
-  <nav>
+  {% if staff %}
+  <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="main-nav">Меню</button>
+  {% endif %}
+  <nav id="main-nav">
     {% if staff %}
     <a href="/app/items" class="{{ 'active' if active == 'items' }}">Снаряжение</a>
     <a href="/app/distributions" class="{{ 'active' if active == 'distributions' }}">Выдачи</a>
@@ -37,6 +40,17 @@
     </form>
   </div>
 </header>
+<script>
+(function () {
+  var toggle = document.querySelector(".menu-toggle");
+  var nav = document.getElementById("main-nav");
+  if (!toggle || !nav) return;
+  toggle.addEventListener("click", function () {
+    var open = nav.classList.toggle("is-open");
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+})();
+</script>
 {% endif %}
 
 <main class="page">

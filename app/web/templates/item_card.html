@@ -22,9 +22,30 @@
     <a class="button secondary" href="/app/items">К списку</a>
     {% if item.model %}
     <a class="button secondary"
-       href="/app/items?view=units&club_id={{ item.club_id }}&category_id={{ item.category_id }}&model={{ item.model|urlencode }}">Экземпляры модели</a>
+       href="/app/items?model={{ item.model|urlencode }}">Экземпляры модели</a>
     {% endif %}
     <a class="button secondary" href="/app/items/{{ item.id }}/edit">Изменить</a>
+    <div class="row-actions">
+      <form method="post" action="/app/items/{{ item.id }}/duplicate" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="/app/items/{{ item.id }}">
+        <input type="number" name="quantity" value="1" min="1" max="100"
+               title="Сколько копий создать (свойства и фото берутся у этой вещи)">
+        <button type="submit" class="button secondary">Дублировать</button>
+      </form>
+      {% if item.club_id in led_clubs %}
+        {% if has_history %}
+        <span class="hint">Удалить нельзя: есть история. Отметьте вещь как «Потеряно» через «Изменить».</span>
+        {% else %}
+        <form method="post" action="/app/items/{{ item.id }}/delete" class="inline-form"
+              onsubmit="return confirm('Удалить эту вещь? Её свойства и фото тоже удалятся. Отменить нельзя.');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="next" value="/app/items/{{ item.id }}">
+          <button type="submit" class="button danger">Удалить</button>
+        </form>
+        {% endif %}
+      {% endif %}
+    </div>
   </div>
 </div>
 

@@ -117,6 +117,7 @@
       return {row: row, index: index};
     });
     var headers = Array.prototype.slice.call(head.rows[head.rows.length - 1].cells);
+    var cardMode = headers.length > 5;
     var filters = {};
     var sortIndex = null;
     var sortDirection = "asc";
@@ -124,6 +125,9 @@
     var page = Math.max(1, Number(params.get(queryKey(id, "page"))) || 1);
     var filterControls = [];
     var sortTriggers = [];
+    var columnLabels = [];
+    var columnTitles = [];
+    var triggerHeaders = [];
 
     function setParam(suffix, value) {
       var key = queryKey(id, suffix);
@@ -174,8 +178,10 @@
     }
 
     headers.forEach(function (header, columnIndex) {
-      var label = (header.innerText || header.textContent || "").replace(/\s+/g, " ").trim();
+      var label = (header.textContent || "").replace(/\s+/g, " ").trim();
       var normalizedLabel = normalized(label);
+      columnLabels[columnIndex] = normalizedLabel;
+      columnTitles[columnIndex] = /^(действие|действия|выбрать)$/.test(normalizedLabel) ? "" : label;
       if (!label || /^(действие|действия|выбрать)$/.test(normalizedLabel)
           || header.hasAttribute("data-no-table-tools")) return;
 
@@ -192,6 +198,10 @@
       trigger.setAttribute("aria-label", "Фильтр и сортировка: " + label);
       trigger.setAttribute("aria-haspopup", "true");
       trigger.setAttribute("aria-expanded", "false");
+      var nameLabel = document.createElement("span");
+      nameLabel.className = "table-column-name";
+      nameLabel.textContent = label;
+      trigger.appendChild(nameLabel);
       trigger.appendChild(icon);
       header.appendChild(headerLabel);
       header.appendChild(trigger);
@@ -336,6 +346,7 @@
         openPopover(panel, trigger);
       });
       sortTriggers[columnIndex] = trigger;
+      triggerHeaders[columnIndex] = header;
 
       var textValue = textFilter.value;
       var exactValue = params.get(queryKey(id, "exact_" + columnIndex)) || "";
@@ -404,7 +415,84 @@
     var wrapper = table.closest(".scroll") || table;
     wrapper.insertAdjacentElement("afterend", pager);
 
+    if (cardMode) table.classList.add("table-cards");
+    originalRows.forEach(function (entry) {
+      Array.prototype.forEach.call(entry.row.cells, function (cell, index) {
+        if (columnTitles[index] !== undefined) cell.setAttribute("data-label", columnTitles[index]);
+      });
+    });
+
+    var bar = null;
+    if (cardMode) {
+      bar = document.createElement("div");
+      bar.className = "table-tools-bar";
+      (table.closest(".scroll") || table).insertAdjacentElement("beforebegin", bar);
+    }
+    var mobileQuery = window.matchMedia ? window.matchMedia("(max-width: 720px)") : null;
+    function placeTriggers() {
+      var compact = Boolean(bar && mobileQuery && mobileQuery.matches);
+      sortTriggers.forEach(function (trigger, columnIndex) {
+        if (!trigger) return;
+        if (compact) bar.appendChild(trigger);
+        else triggerHeaders[columnIndex].appendChild(trigger);
+      });
+    }
+    if (mobileQuery && mobileQuery.addEventListener) mobileQuery.addEventListener("change", placeTriggers);
+    else if (mobileQuery && mobileQuery.addListener) mobileQuery.addListener(placeTriggers);
+    placeTriggers();
+
+    function columnIndexByLabel(label) {
+      var wanted = normalized(label);
+      for (var index = 0; index < columnLabels.length; index += 1) {
+        if (columnLabels[index] === wanted && sortTriggers[index]) return index;
+      }
+      return -1;
+    }
+
+    function applyExact(columnIndex, value) {
+      var current = filters[columnIndex] || {};
+      filters[columnIndex] = {text: current.text || "", exact: value};
+      setParam("exact_" + columnIndex, value);
+      if (filterControls[columnIndex]) filterControls[columnIndex].value = value;
+      sortTriggers[columnIndex].classList.toggle(
+        "has-filter", Boolean(value || current.text));
+    }
+
+    var chipButtons = Array.prototype.slice.call(
+      document.querySelectorAll('[data-table-filter="' + id + '"]'));
+
+    function syncChips() {
+      chipButtons.forEach(function (chip) {
+        var columnIndex = columnIndexByLabel(chip.getAttribute("data-filter-column"));
+        var current = columnIndex === -1 ? "" : (filters[columnIndex] || {}).exact || "";
+        var active = current === (chip.getAttribute("data-filter-value") || "");
+        chip.classList.toggle("is-active", active);
+        chip.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    chipButtons.forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        var columnIndex = columnIndexByLabel(chip.getAttribute("data-filter-column"));
+        if (columnIndex === -1) return;
+        var value = chip.getAttribute("data-filter-value") || "";
+        var current = (filters[columnIndex] || {}).exact || "";
+        applyExact(columnIndex, current === value ? "" : value);
+        page = 1;
+        apply();
+        syncChips();
+      });
+    });
+
+    var initialColumn = columnIndexByLabel(table.getAttribute("data-initial-filter-column"));
+    var initialValue = table.getAttribute("data-initial-filter-value") || "";
+    if (initialColumn !== -1 && initialValue
+        && !params.get(queryKey(id, "exact_" + initialColumn))) {
+      applyExact(initialColumn, initialValue);
+    }
+
     apply();
+    syncChips();
   }
 
   tables.forEach(enhance);

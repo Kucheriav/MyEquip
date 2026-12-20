@@ -140,12 +140,15 @@ def main():
           "Лидер Веб" in items_page.text and "Руководитель" in items_page.text)
     check("static assets are served", browser.get(f"{BASE_URL}/static/app.css").status_code == 200)
 
-    filtered = browser.get(
-        f"{BASE_URL}/app/items", params={"view": "units", "status": "maintenance"})
-    check("status filter is applied", filtered.status_code == 200 and "Веб-рюкзак" not in filtered.text)
+    chips_page = browser.get(f"{BASE_URL}/app/items")
+    check("model chips are rendered above the unit table",
+          'class="model-chip"' in chips_page.text
+          and 'data-table-filter="items-units"' in chips_page.text
+          and "доступно" in chips_page.text,
+          chips_page.text[:300])
 
     empty_filters = browser.get(f"{BASE_URL}/app/items", params={
-        "view": "groups", "q": "", "club_id": "", "storage_id": storage1["id"],
+        "q": "", "club_id": "", "storage_id": storage1["id"],
         "status": "",
     })
     check("empty select values do not break the equipment filters",
@@ -165,8 +168,7 @@ def main():
           "Выдано сейчас:" in dist_page.text
           and 'class="tab active" href="/app/distributions"' in dist_page.text)
     check("the journal links to the equipment list for issuing",
-          "/app/items?status=available&amp;view=units" in dist_page.text
-          or "/app/items?status=available&view=units" in dist_page.text,
+          'href="/app/items"' in dist_page.text,
           dist_page.text[:400])
     check("the old bulk issue form is gone from the journal",
           'name="group"' not in dist_page.text,
@@ -178,23 +180,20 @@ def main():
           fragment.text[:200])
 
     issue_page = browser.get(
-        f"{BASE_URL}/app/items", params={"view": "units", "status": "available"})
+        f"{BASE_URL}/app/items", params={"status": "available"})
     expect("equipment list renders for issuing", issue_page, 200)
     check("the list offers exact-unit issue controls",
           'class="issue-check"' in issue_page.text
           and "Выдать отмеченные" in issue_page.text
           and "issue-dialog" in issue_page.text,
           issue_page.text[:400])
+    check("the list shows who holds each unit and until when",
+          "<th>У кого</th>" in issue_page.text
+          and "<th>Вернуть до</th>" in issue_page.text)
     default_items_page = browser.get(f"{BASE_URL}/app/items")
     check("equipment opens in the exact-unit view",
           'data-table-tools="items-units"' in default_items_page.text
-          and 'data-table-tools="items-groups"' not in default_items_page.text)
-    model_summary_page = browser.get(
-        f"{BASE_URL}/app/items", params={"view": "groups"})
-    check("model summary does not issue arbitrary units",
-          'data-table-tools="items-groups"' in model_summary_page.text
-          and "data-group-key" not in model_summary_page.text
-          and "issueGroup" not in model_summary_page.text)
+          and "Сводка по моделям" not in default_items_page.text)
 
     # A duplicated item_id must not issue the same unit twice.
     issued = browser.post(f"{BASE_URL}/app/distributions/units", allow_redirects=False, data={
@@ -202,7 +201,7 @@ def main():
         "getter_id": tourist_id,
         "expiration_date": (date.today() + timedelta(days=7)).isoformat(),
         "comment": "веб-выдача поштучно",
-        "next": "/app/items?view=units",
+        "next": "/app/items",
         "csrf_token": csrf,
         # A spoofed giver must be ignored: the page always uses the session user
         "giver_id": tourist_id,
@@ -1213,17 +1212,11 @@ def main():
           batch_group and batch_group["total"] == 3
           and batch_group["available"] == 3, batch_group)
 
-    groups_page = browser.get(
-        f"{BASE_URL}/app/items", params={"view": "groups", "q": batch_model})
-    check("the grouped list shows the model and its units",
-          batch_model in groups_page.text and "3" in groups_page.text
-          and "Показать экземпляры" in groups_page.text,
-          groups_page.text[:300])
-
     units_page = browser.get(
-        f"{BASE_URL}/app/items", params={"view": "units", "model": batch_model})
-    check("the unit view lists individual names",
-          "№1" in units_page.text and "№3" in units_page.text)
+        f"{BASE_URL}/app/items", params={"model": batch_model})
+    check("the unit view lists individual names and preselects the model",
+          "№1" in units_page.text and "№3" in units_page.text
+          and f'data-initial-filter-value="{batch_model}"' in units_page.text)
 
     batch_export = browser.get(
         f"{BASE_URL}/app/items/export",
@@ -1281,18 +1274,11 @@ def main():
           accepted_batch)
 
     # ---------- 9e. Duplicate and delete items ----------
-    groups_page_before = browser.get(
-        f"{BASE_URL}/app/items", params={"view": "groups", "q": batch_model})
-    check("the grouped list offers duplication",
-          f"/app/items/{batch_units[0]['id']}/duplicate" in groups_page_before.text
-          and "Дублировать" in groups_page_before.text,
-          groups_page_before.text[:400])
-
     duplicate_batch = browser.post(
         f"{BASE_URL}/app/items/{batch_units[0]['id']}/duplicate",
         allow_redirects=False, data={
             "quantity": "2",
-            "next": f"/app/items?view=groups&q={batch_model}",
+            "next": f"/app/items?q={batch_model}",
             "csrf_token": csrf,
         })
     check("two copies are created from the model row",
@@ -1319,7 +1305,7 @@ def main():
         f"{BASE_URL}/app/items/{batch_units[0]['id']}/duplicate",
         allow_redirects=False, data={
             "quantity": "1",
-            "next": f"/app/items?view=units&model={batch_model}",
+            "next": f"/app/items?model={batch_model}",
             "csrf_token": csrf,
         })
     check("a single copy is created from the unit row",
@@ -1332,24 +1318,31 @@ def main():
         "storage_id": storage1["id"], "status": "available",
     }).json()
     throwaway_id = throwaway["id"]
+    throwaway_card = browser.get(f"{BASE_URL}/app/items/{throwaway_id}")
+    check("the item card offers delete when there is no history",
+          f'action="/app/items/{throwaway_id}/delete"' in throwaway_card.text)
     deleted = browser.post(
         f"{BASE_URL}/app/items/{throwaway_id}/delete", allow_redirects=False,
-        data={"next": "/app/items?view=units", "csrf_token": csrf})
-    check("the leader deletes an item without history",
+        data={"next": f"/app/items/{throwaway_id}", "csrf_token": csrf})
+    check("the leader deletes an item from its card and lands on the list",
           deleted.status_code == 303
-          and "ok=item_deleted" in deleted.headers.get("location", ""),
+          and deleted.headers.get("location", "").startswith("/app/items?ok=item_deleted"),
           f"{deleted.status_code} {deleted.headers.get('location')}")
     check("the deleted item is gone",
           api.get(f"{BASE_URL}/api/items/{throwaway_id}",
                   headers=auth).status_code == 404)
 
+    blocked_card = browser.get(f"{BASE_URL}/app/items/{item_id}")
+    check("the item card hides delete when the item has history",
+          f'action="/app/items/{item_id}/delete"' not in blocked_card.text
+          and "Удалить нельзя" in blocked_card.text)
     blocked_delete = browser.post(
         f"{BASE_URL}/app/items/{item_id}/delete", allow_redirects=False,
-        data={"next": "/app/items?view=units", "csrf_token": csrf})
+        data={"next": f"/app/items/{item_id}", "csrf_token": csrf})
     blocked_location = unquote(blocked_delete.headers.get("location", ""))
     check("an item with history cannot be deleted from the web",
           blocked_delete.status_code == 303
-          and "error=" in blocked_location
+          and blocked_location.startswith(f"/app/items/{item_id}?error=")
           and "история" in blocked_location
           and "Потеряно" in blocked_location,
           blocked_location)
