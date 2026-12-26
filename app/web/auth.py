@@ -19,6 +19,7 @@ from app.web import bff
 SESSION_COOKIE = "myequip_session"
 CSRF_COOKIE = "myequip_csrf"
 INVITE_FLASH_COOKIE = "myequip_new_invite"
+NEW_PASSWORD_COOKIE = "myequip_new_password"
 
 
 class WebAuthRequired(Exception):
@@ -101,3 +102,15 @@ def set_invite_flash(response, code: str) -> None:
 
 def clear_invite_flash(response) -> None:
     response.delete_cookie(INVITE_FLASH_COOKIE, path="/")
+
+
+def set_new_password_flash(response, password: str) -> None:
+    """Show a password the leader just set, once, on the next page load."""
+    response.set_cookie(
+        NEW_PASSWORD_COOKIE, password, max_age=300, path="/",
+        httponly=True, samesite="lax", secure=config.WEB_COOKIE_SECURE,
+    )
+
+
+def clear_new_password_flash(response) -> None:
+    response.delete_cookie(NEW_PASSWORD_COOKIE, path="/")

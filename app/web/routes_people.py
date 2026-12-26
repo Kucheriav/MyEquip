@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import Response
 
 from app import labels
+from app.logging_config import client_ip, security_logger
 from app.web import auth, bff, user_import
 from app.web.common import (
     USER_STATUSES, all_pages, csrf_error, fio, is_leader, is_staff, led_clubs,
@@ -242,10 +243,21 @@ async def edit_person_page(
         for m in person.get("memberships") or []
     )
 
-    return render(
+    # Only a storekeeper of a club the leader leads can get a new password.
+    led = led_clubs(user)
+    can_reset = any(
+        membership.get("role") == "storekeeper" and membership.get("club_id") in led
+        for membership in person.get("memberships") or []
+    )
+    new_password = request.cookies.get(auth.NEW_PASSWORD_COOKIE) or ""
+    response = render(
         request, "person_edit.html", user=user, active="people",
         person=person, statuses=USER_STATUSES, memberships_text=memberships,
+        can_reset=can_reset, new_password=new_password,
     )
+    if new_password:
+        auth.clear_new_password_flash(response)
+    return response
 
 
 @router.post("/app/people/{person_id}")
@@ -282,6 +294,35 @@ async def update_person(
         return redirect(f"/app/people/{person_id}/edit",
                         error=bff.error_detail(data))
     return redirect("/app/people", ok="person_updated")
+
+
+@router.post("/app/people/{person_id}/password")
+async def reset_person_password(
+    request: Request,
+    person_id: int,
+    password: str = Form(""),
+    csrf_token: str = Form(""),
+    user: dict = Depends(auth.require_user),
+):
+    if not auth.check_csrf(request, csrf_token):
+        return csrf_error(request)
+    target = f"/app/people/{person_id}/edit"
+    if not is_leader(user):
+        return redirect("/app/people", error="Пароль может задать только руководитель")
+
+    status_code, data = await bff.put(
+        f"/api/users/{person_id}/password", auth.session_token(request),
+        {"password": password})
+    if status_code != 204:
+        return redirect(target, error=bff.error_detail(data))
+    security_logger.info(
+        "password reset by leader person_id=%s ip=%s",
+        person_id, client_ip(request),
+        extra={"request_id": getattr(request.state, "request_id", "-")},
+    )
+    response = redirect(target, ok="password_set")
+    auth.set_new_password_flash(response, password)
+    return response
 
 
 @router.post("/app/people/{person_id}/delete")
@@ -368,10 +409,8 @@ async def team_page(
 
     token = auth.session_token(request)
     clubs = await all_pages("/api/clubs/", token)
-    users = await all_pages("/api/users/", token)
 
     clubs = clubs if isinstance(clubs, list) else []
-    users = users if isinstance(users, list) else []
 
     led_ids = led_clubs(user)
     led = [club for club in clubs if club["id"] in led_ids]
@@ -388,16 +427,6 @@ async def team_page(
     invites = invites if isinstance(invites, list) else []
     storekeepers = [member for member in members if member.get("role") == "storekeeper"]
 
-    # Do not offer to demote a leader of the selected club to storekeeper
-    grant_candidates = [
-        entry for entry in users
-        if not any(
-            membership.get("club_id") == selected_club_id
-            and membership.get("role") == "leader"
-            for membership in entry.get("memberships") or []
-        )
-    ]
-
     invite_rows = []
     for invite in sorted(invites, key=lambda row: row["id"], reverse=True):
         invite_rows.append({
@@ -409,7 +438,7 @@ async def team_page(
     response = render(
         request, "team.html", user=user, active="team",
         clubs=led, club_names=club_names, selected_club_id=selected_club_id,
-        storekeepers=storekeepers, users=grant_candidates,
+        storekeepers=storekeepers,
         invites=invite_rows, created_invite=created_invite,
     )
     if created_invite:
@@ -459,27 +488,6 @@ async def invite_leader(
     response = redirect("/app/team", ok="invite_created")
     auth.set_invite_flash(response, data.get("code", ""))
     return response
-
-
-@router.post("/app/team/storekeepers")
-async def grant_storekeeper(
-    request: Request,
-    club_id: int = Form(...),
-    user_id: int = Form(...),
-    csrf_token: str = Form(""),
-    user: dict = Depends(auth.require_user),
-):
-    if not auth.check_csrf(request, csrf_token):
-        return csrf_error(request)
-    if not is_leader(user):
-        return redirect("/app/team", error="Назначает завхозов только руководитель")
-
-    status, data = await bff.post(
-        f"/api/clubs/{club_id}/members", auth.session_token(request),
-        {"user_id": user_id, "role": "storekeeper"})
-    if status != 201:
-        return redirect("/app/team", club_id=club_id, error=bff.error_detail(data))
-    return redirect("/app/team", club_id=club_id, ok="member_added")
 
 
 @router.post("/app/team/storekeepers/{club_id}/{member_id}/remove")

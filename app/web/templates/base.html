@@ -34,6 +34,7 @@
   <div class="who">
     <span>{{ user.surname }} {{ user.name }}</span>
     <span class="role">{{ translate_role(user.role) }}</span>
+    {% if staff %}<a href="/app/account/password">Мой пароль</a>{% endif %}
     <form method="post" action="/logout">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="link" type="submit">Выйти</button>

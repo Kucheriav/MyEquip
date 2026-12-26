@@ -10,7 +10,7 @@ against a running server (default http://127.0.0.1:8000):
     -> storekeeper may work with items but not manage the club
     -> foreign leader sees nothing
     -> issue/return -> breakdown/repair -> transfer
-    -> leader grants the storekeeper a second club
+    -> storekeepers join a club only by invite; passwords; invite claims
 
 Usage:
     python scripts/smoke_test.py            # against 127.0.0.1:8000
@@ -20,6 +20,7 @@ import base64
 import hashlib
 import os
 import sys
+import time
 from datetime import date, datetime, timedelta
 
 import requests
@@ -949,14 +950,11 @@ check(
     403,
 )
 check(
-    "leader grants the storekeeper the second club",
+    "a storekeeper is never added to a club directly, only by invite",
     requests.post(f"{BASE_URL}/clubs/{club2_id}/members", headers=auth, json={
         "user_id": sk_id, "role": "storekeeper"}),
-    201,
+    400,
 )
-sk_clubs = requests.get(f"{BASE_URL}/clubs", headers=sk_auth).json()
-expect("storekeeper now sees both clubs",
-       {c["id"] for c in sk_clubs} == {club_id, club2_id}, sk_clubs)
 check(
     "transfer to another club's storage rejected with 400",
     requests.post(f"{BASE_URL}/transfers/", headers=sk_auth, json={
@@ -965,6 +963,65 @@ check(
     }),
     400,
 )
+
+# ============ 14b. Phones, passwords and invite claims ============
+time.sleep(1.1)  # tokens issued before a password change must be older than it
+phone_8_login = login("8" + sk_phone[2:], "Store-pass1")
+expect("login accepts the phone typed with 8", phone_8_login.status_code == 200, phone_8_login.text)
+found_by_8 = requests.get(f"{BASE_URL}/users", headers=auth, params={"q": "8" + sk_phone[2:]}).json()
+expect("people search finds a phone typed with 8",
+       any(u["id"] == sk_id for u in found_by_8), found_by_8)
+
+tourist_obj = check("leader records a tourist object", requests.post(f"{BASE_URL}/users/", headers=auth, json={
+    "name": "Объект", "surname": "Туристов", "phone": f"+7960{stamp[-7:]}",
+    "status": "guest", "club_id": club_id,
+}), 201)
+tourist_obj_id = tourist_obj["id"] if tourist_obj else 0
+check("a tourist object cannot get a password", requests.put(
+    f"{BASE_URL}/users/{tourist_obj_id}/password", headers=auth, json={"password": "Tourist-pass9"}), 403)
+check("a storekeeper cannot reset passwords", requests.put(
+    f"{BASE_URL}/users/{sk_id}/password", headers=sk_auth, json={"password": "Store-pass9"}), 403)
+check("a short password is refused", requests.put(
+    f"{BASE_URL}/users/{sk_id}/password", headers=auth, json={"password": "short"}), 400)
+check("leader resets the storekeeper's password", requests.put(
+    f"{BASE_URL}/users/{sk_id}/password", headers=auth, json={"password": "Reset-pass2"}), 204)
+expect("the old password stops working", login(sk_phone, "Store-pass1").status_code == 401)
+new_sk = login(sk_phone, "Reset-pass2")
+expect("the new password works", new_sk.status_code == 200, new_sk.text)
+new_sk_auth = {"Authorization": f"Bearer {new_sk.json().get('access_token', '')}"}
+expect("the session opened before the reset is closed",
+       requests.get(f"{BASE_URL}/auth/me", headers=sk_auth).status_code == 401)
+
+check("a wrong current password is refused on change", requests.post(f"{BASE_URL}/auth/password", headers=new_sk_auth, json={
+    "current_password": "wrong", "new_password": "Other-pass4"}), 400)
+time.sleep(1.1)
+own = requests.post(f"{BASE_URL}/auth/password", headers=new_sk_auth, json={
+    "current_password": "Reset-pass2", "new_password": "Own-pass3"})
+expect("a storekeeper changes their own password", own.status_code == 200, own.text)
+own_auth = {"Authorization": f"Bearer {own.json().get('access_token', '')}"}
+sk_auth = own_auth  # the storekeeper's sessions before this point are closed
+expect("the fresh token after the change works",
+       requests.get(f"{BASE_URL}/auth/me", headers=own_auth).status_code == 200)
+expect("the token from before the change is closed",
+       requests.get(f"{BASE_URL}/auth/me", headers=new_sk_auth).status_code == 401)
+
+claim_phone = f"+7961{stamp[-7:]}"
+claim_obj = check("leader records another tourist object", requests.post(f"{BASE_URL}/users/", headers=auth, json={
+    "name": "Второй", "surname": "Объектов", "phone": claim_phone,
+    "status": "guest", "club_id": club_id,
+}), 201)
+claim_obj_id = claim_obj["id"] if claim_obj else 0
+other_club_invite = check("leader invites a storekeeper of the second club", requests.post(
+    f"{BASE_URL}/invites/", headers=auth, json={"role": "storekeeper", "club_id": club2_id}), 201)
+expect("a storekeeper invite of another club cannot take over a tourist record",
+       register(claim_phone, other_club_invite["code"] if other_club_invite else "",
+                name="Чужой", surname="Завхоз", password="Claim-pass1").status_code == 400)
+same_club_invite = check("leader invites a storekeeper of this club", requests.post(
+    f"{BASE_URL}/invites/", headers=auth, json={"role": "storekeeper", "club_id": club_id}), 201)
+claimed = register(claim_phone, same_club_invite["code"] if same_club_invite else "",
+                   name="Вася", surname="Болванчиков", password="Claim-pass2")
+expect("a storekeeper invite of the same club upgrades the tourist record in place",
+       claimed.status_code == 201 and claimed.json().get("id") == claim_obj_id, claimed.text)
 
 # ============ 15. Acceptance with a storage change ============
 distribution2 = check(

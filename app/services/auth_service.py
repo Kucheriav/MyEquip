@@ -6,7 +6,8 @@ Registration flow (invite-code based):
   a storekeeper of the invite's club;
 - if the phone (or email) matches an existing user without a real
   password (a tourist recorded by a leader), that user's account is
-  upgraded in place (same id -> all history is preserved);
+  upgraded in place (same id -> all history is preserved). A storekeeper
+  invite upgrades only a record of its own club; a leader invite any record;
 - otherwise a new user is created;
 - the invite code is marked as used.
 
@@ -26,6 +27,7 @@ from app.crud.user_crud import user_crud
 from app.models import User
 from app.services import access_service, invite_service
 from app.services.exceptions import AuthError
+from app.services.phone_service import normalize_phone
 
 ALGORITHM = "HS256"
 
@@ -47,24 +49,48 @@ def verify_password(password: str, stored_hash: Optional[str]) -> bool:
     return hashlib.sha256(password.encode("utf-8")).hexdigest() == stored_hash
 
 
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_BYTES = 72
+
+
+def validate_new_password(password: str) -> None:
+    if len(password) < PASSWORD_MIN_LENGTH:
+        raise AuthError("Password must be at least 8 characters")
+    if len(password.encode("utf-8")) > PASSWORD_MAX_BYTES:
+        raise AuthError("Password must be at most 72 bytes")
+
+
+def set_password(db: Session, user: User, password: str) -> None:
+    """Store a new password; sessions opened before this moment stop working."""
+    validate_new_password(password)
+    user.pswd_hash = hash_password(password)
+    user.pswd_changed_at = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
+    db.add(user)
+    db.commit()
+
+
 def create_access_token(user: User) -> str:
-    expires = datetime.now(timezone.utc) + timedelta(minutes=config.ACCESS_TOKEN_EXPIRE_MINUTES)
-    payload = {"sub": str(user.id), "exp": expires}
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    expires = now + timedelta(minutes=config.ACCESS_TOKEN_EXPIRE_MINUTES)
+    payload = {"sub": str(user.id), "iat": int(now.timestamp()), "exp": expires}
     return jwt.encode(payload, config.SECRET_KEY, algorithm=ALGORITHM)
 
 
-def decode_token(token: str) -> int:
-    """Returns the user id encoded in the token."""
+def _decode_payload(token: str) -> dict:
     try:
         payload = jwt.decode(token, config.SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.ExpiredSignatureError:
         raise AuthError("Token expired")
     except jwt.InvalidTokenError:
         raise AuthError("Invalid token")
-    user_id = payload.get("sub")
-    if user_id is None:
+    if payload.get("sub") is None:
         raise AuthError("Invalid token payload")
-    return int(user_id)
+    return payload
+
+
+def decode_token(token: str) -> int:
+    """Returns the user id encoded in the token."""
+    return int(_decode_payload(token)["sub"])
 
 
 def register_user(
@@ -79,7 +105,9 @@ def register_user(
     date_of_birth=None,
 ) -> User:
     """Register (or upgrade) a user according to the invite type."""
+    validate_new_password(password)
     invite = invite_service.validate_code(db, invite_code)
+    phone = normalize_phone(phone)
 
     # Match an existing tourist record by phone or (if no phone match) email
     existing = user_crud.get_by_phone(db, phone=phone)
@@ -92,6 +120,10 @@ def register_user(
         # are upgraded in place: same id, same history.
         if existing.pswd_hash and existing.pswd_hash.startswith("$2"):
             raise AuthError("This account is already registered, please log in")
+        # A storekeeper invite upgrades only a record of its own club.
+        if invite.role == "storekeeper" and access_service.member_role(
+                db, existing.id, invite.club_id) is None:
+            raise AuthError("This person belongs to another club: use the invite of that club")
         existing.name = name
         existing.surname = surname
         if last_name is not None:
@@ -145,14 +177,19 @@ def authenticate(db: Session, login: str, password: str) -> User:
     if "@" in login:
         user = user_crud.get_by_email(db, email=login)
     else:
-        user = user_crud.get_by_phone(db, phone=login)
+        user = user_crud.get_by_phone(db, phone=normalize_phone(login))
     if not user or not verify_password(password, user.pswd_hash):
         raise AuthError("Incorrect login or password")
     return user
 
 
 def get_current_user(db: Session, token: str) -> User:
-    user = user_crud.get(db, decode_token(token))
+    payload = _decode_payload(token)
+    user = user_crud.get(db, int(payload["sub"]))
     if not user:
         raise AuthError("User not found")
+    if user.pswd_changed_at is not None:
+        changed_at = int(user.pswd_changed_at.replace(tzinfo=timezone.utc).timestamp())
+        if int(payload.get("iat", 0)) < changed_at:
+            raise AuthError("Session expired, please log in again")
     return user

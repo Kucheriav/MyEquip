@@ -55,4 +55,55 @@
 
   <p class="hint" style="margin-top:14px">Клубы: {{ memberships_text or '—' }}</p>
 </div>
+
+<div class="card">
+  <h2>Вход в систему</h2>
+  <p>
+    Телефон для входа: <b>{{ person.phone }}</b>
+    {% if person.email %}· почта: <b>{{ person.email }}</b>{% endif %}
+  </p>
+  {% if person.has_password %}
+  <p class="hint">Пароль задан. Сам пароль не показывается.</p>
+  {% else %}
+  <p class="hint">Пароля нет: человек ещё не регистрировался по приглашению.</p>
+  {% endif %}
+
+  {% if new_password %}
+  <div class="flash ok">
+    Новый пароль: <code>{{ new_password }}</code>. Передайте его человеку лично.
+    Второй раз он не покажется.
+  </div>
+  {% endif %}
+
+  {% if can_reset %}
+  <form method="post" action="/app/people/{{ person.id }}/password" class="issue-form" id="reset-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      <span>Новый пароль (от 8 символов)</span>
+      <input type="text" name="password" minlength="8" maxlength="72" required autocomplete="off">
+    </label>
+    <div class="grid">
+      <button type="button" class="secondary" onclick="generatePassword()">Сгенерировать</button>
+      <button type="submit">Сохранить пароль</button>
+    </div>
+  </form>
+  <script>
+  function generatePassword() {
+    var chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    var values = new Uint32Array(12);
+    crypto.getRandomValues(values);
+    var out = "";
+    for (var i = 0; i < values.length; i += 1) out += chars[values[i] % chars.length];
+    document.querySelector("#reset-form input[name=password]").value = out;
+  }
+  </script>
+  {% elif not person.has_password %}
+  <p class="hint">Туристы-объекты не входят в систему, пароль им не нужен.</p>
+  {% else %}
+  <p class="hint">
+    Пароль этого человека сбрасывает руководитель его клуба. Свой пароль каждый
+    меняет сам на странице «Мой пароль».
+  </p>
+  {% endif %}
+</div>
 {% endblock %}

@@ -33,9 +33,14 @@ class UserClubRole(BaseModel):
     role: str  # leader / storekeeper / tourist - role inside that club
 
 
+class PasswordSetRequest(BaseModel):
+    password: str
+
+
 class UserResponse(UserBase):
     id: int
     role: str = 'tourist'
+    has_password: bool = False
     club_ids: List[int] = []
     # Per-club roles: the GUI needs them to offer only club staff as
     # givers/accepters (a user may be a tourist here and a storekeeper there).

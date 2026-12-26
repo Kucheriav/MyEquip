@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Date, Enum
+from sqlalchemy import Column, Integer, String, Date, DateTime, Enum
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -14,6 +14,8 @@ class User(Base):
     email = Column(String(120), unique=True, index=True)
     phone = Column(String(20), unique=True)
     pswd_hash = Column(String(128))
+    # Set when a password is reset or changed; older login tokens stop working.
+    pswd_changed_at = Column(DateTime)
     status = Column(Enum('guest', 'unverified', 'full', name="user_status_enum"),
                     nullable=False, default='guest')
     # Summary role for the GUI / quick checks. The source of truth for
@@ -52,3 +54,7 @@ class User(Base):
     @property
     def club_ids(self):
         return [m.club_id for m in self.memberships]
+
+    @property
+    def has_password(self):
+        return bool(self.pswd_hash)

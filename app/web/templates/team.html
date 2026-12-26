@@ -44,31 +44,10 @@
     </form>
   </div>
   <p class="hint">
-    Инвайт завхоза сразу добавляет человека в выбранный клуб. Новый
-    руководитель начинает без клубов и создаёт свой сам.
+    Инвайт для завхоза: человек регистрируется по коду, задаёт пароль и
+    становится завхозом выбранного клуба. Инвайт для нового руководителя:
+    он начинает без клубов и создаёт свой.
   </p>
-</div>
-
-<div class="card">
-  <h2>Назначить завхоза</h2>
-  {% if users %}
-  <form method="post" action="/app/team/storekeepers" class="grid">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="club_id" value="{{ selected_club_id }}">
-    <label class="field" style="flex:1 0 280px">
-      <span>Человек</span>
-      <select name="user_id">
-        {% for entry in users %}
-        <option value="{{ entry.id }}">{{ entry.surname }} {{ entry.name }} ({{ entry.phone }})</option>
-        {% endfor %}
-      </select>
-    </label>
-    <button type="submit">Назначить завхозом клуба</button>
-  </form>
-  <p class="hint">Если человек уже в клубе, его роль сменится на «завхоз».</p>
-  {% else %}
-  <p class="hint">Нет людей, которых можно назначить.</p>
-  {% endif %}
 </div>
 
 <div class="card">

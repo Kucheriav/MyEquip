@@ -53,13 +53,18 @@ def add_club_member(
     current_user: User | None = Depends(require_auth),
     db: Session = Depends(get_db),
 ):
-    """Add an existing user to the club as storekeeper or tourist
-    (leaders only). This is also how a storekeeper gets extra clubs."""
+    """Add an existing person to the club as a tourist (leaders only).
+
+    Storekeepers are never added here: they join by an invite, which sets
+    their password at registration."""
     access_service.ensure_leader(db, current_user, club_id)
-    if request.role not in ("storekeeper", "tourist"):
-        raise HTTPException(status_code=400, detail="Role must be 'storekeeper' or 'tourist'")
+    if request.role != "tourist":
+        raise HTTPException(status_code=400, detail="A storekeeper can only be added by invite")
     if user_crud.get(db, request.user_id) is None:
         raise HTTPException(status_code=404, detail="User not found")
+    current = access_service.member_role(db, request.user_id, club_id)
+    if current in ("leader", "storekeeper"):
+        raise HTTPException(status_code=400, detail="Person already works in this club")
     try:
         return access_service.add_member(db, request.user_id, club_id, request.role)
     except BusinessRuleError as e:

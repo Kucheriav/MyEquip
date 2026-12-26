@@ -83,6 +83,8 @@ FLASH_MESSAGES = {
     "photo_added": "Фотография добавлена",
     "photo_attached": "Фотография добавлена из библиотеки",
     "photo_deleted": "Фотография удалена",
+    "password_set": "Пароль задан. Передайте его человеку лично.",
+    "password_changed": "Пароль изменён",
 }
 
 ITEM_STATUSES = labels.ITEM_STATUSES

@@ -209,19 +209,20 @@ def _distribution_rows(records: list, items_by_id: dict, club_names: dict,
 
 
 def _group_active_rows(rows: list) -> list:
-    """Fold active issues into recipient + model rows.
+    """Fold active issues into one row per recipient and club.
 
-    The journal stays flat; only "Выдано сейчас" collapses, because
-    accepting a group back is a single action in real life.
+    A set issued together comes back together, so the row shows what the
+    person holds; the units stay listed inside and can be accepted one by one.
     """
     groups: dict[tuple, dict] = {}
     for row in rows:
-        key = (row.get("getter_id"), row.get("item_club_id"), row.get("item_model"))
+        key = (row.get("getter_id"), row.get("item_club_id"))
         group = groups.get(key)
         if group is None:
             group = {
                 "key": key,
-                "item_model": row.get("item_model") or "",
+                "models": {},
+                "comments": [],
                 "item_club_name": row.get("item_club_name") or "",
                 "getter_id": row.get("getter_id"),
                 "getter_name": row.get("getter_name") or "",
@@ -241,6 +242,11 @@ def _group_active_rows(rows: list) -> list:
         group["count"] += 1
         group["distribution_ids"].append(row["id"])
         group["units"].append(row)
+        model = row.get("item_model") or row.get("item_name") or ""
+        group["models"][model] = group["models"].get(model, 0) + 1
+        comment = (row.get("comment") or "").strip()
+        if comment and comment not in group["comments"]:
+            group["comments"].append(comment)
 
         row_date = row.get("date") or ""
         if row_date and (not group["date"] or row_date < group["date"]):
@@ -257,16 +263,15 @@ def _group_active_rows(rows: list) -> list:
 
     result = list(groups.values())
     for group in result:
-        names = [unit.get("item_name") or "" for unit in group["units"]]
-        group["unit_summary"] = ", ".join(names[:3])
-        if len(names) > 3:
-            group["unit_summary"] += " …"
+        group["item_model"] = ", ".join(
+            f"{model} ×{number}" if number > 1 else model
+            for model, number in group["models"].items())
         group["distribution_ids_csv"] = ",".join(
             str(distribution_id) for distribution_id in group["distribution_ids"])
 
     result.sort(key=lambda group: (
         -group["overdue_days"], group["expiration_date"] or "9999-12-31",
-        group["item_model"], group["getter_name"]))
+        group["getter_name"]))
     return result
 
 

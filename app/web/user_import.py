@@ -17,6 +17,7 @@ from typing import Optional
 from email_validator import EmailNotValidError, validate_email
 
 from app import labels
+from app.services.phone_service import normalize_phone
 
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
 MAX_IMPORT_ROWS = 500
@@ -170,24 +171,6 @@ def parse_csv(data: bytes) -> ParsedFile:
             errors.append(RowError(line, str(exc)))
 
     return ParsedFile(rows=rows, errors=errors, total=total)
-
-
-def normalize_phone(value: str) -> str:
-    """A phone in a predictable shape, tolerating Excel's numeric cells.
-
-    ``+7 999 123-45-67``, ``8 (999) 123-45-67`` and the number Excel may
-    store after dropping the plus all become ``+79991234567``.
-    """
-    cleaned = re.sub(r"[\s()\-]", "", (value or "").strip())
-    if not cleaned:
-        return ""
-    if re.fullmatch(r"8\d{10}", cleaned):
-        return "+7" + cleaned[1:]
-    if re.fullmatch(r"7\d{10}", cleaned):
-        return "+" + cleaned
-    if re.fullmatch(r"\d{10}", cleaned):
-        return "+7" + cleaned
-    return cleaned
 
 
 def parse_status(value: str) -> str:

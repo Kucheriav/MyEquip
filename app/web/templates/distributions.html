@@ -65,7 +65,7 @@
       <thead>
         <tr>
           <th><span class="hint">Выбрать</span></th>
-          <th class="col-name">Модель</th>
+          <th class="col-name">Что выдано</th>
           <th>Клуб</th>
           <th>Кому</th>
           <th>Кол-во</th>
@@ -85,7 +85,7 @@
           </td>
           <td class="col-name">
             {{ group.item_model }}
-            <div class="hint">{{ group.unit_summary }}</div>
+            {% for comment in group.comments %}<div class="hint">{{ comment }}</div>{% endfor %}
           </td>
           <td>{{ group.item_club_name or '—' }}</td>
           <td>
@@ -102,6 +102,12 @@
           </td>
           <td><span class="badge {{ group.status }}">{{ translate_status(group.status) }}</span></td>
           <td>
+            <form method="post" action="/app/distributions/accept-batch" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="view" value="active">
+              <input type="hidden" name="distribution_ids" value="{{ group.distribution_ids_csv }}">
+              <button type="submit">Принять всё</button>
+            </form>
             <details class="accept">
               <summary>Экземпляры ({{ group.count }})</summary>
               <ul class="unit-list">
@@ -109,6 +115,7 @@
                 <li>
                   <span>{{ row.item_name }}</span>
                   <span class="hint">{{ row.storage_name }}</span>
+                  {% if row.comment %}<span class="hint">{{ row.comment }}</span>{% endif %}
                   {% include "_accept_form.html" %}
                 </li>
                 {% endfor %}
@@ -151,6 +158,7 @@
           <td class="col-name">
             {{ row.item_name }}
             <div class="hint">{{ row.storage_name }}</div>
+            {% if row.comment %}<div class="hint">{{ row.comment }}</div>{% endif %}
           </td>
           <td>{{ row.item_model or '—' }}</td>
           <td>

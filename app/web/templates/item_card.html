@@ -124,7 +124,10 @@
             {% for row in distributions %}
             <tr>
               <td>{{ ru_date(row.date) }}</td>
-              <td>{{ user_names.get(row.getter_id, '—') }}</td>
+              <td>
+                {{ user_names.get(row.getter_id, '—') }}
+                {% if row.comment %}<div class="hint">{{ row.comment }}</div>{% endif %}
+              </td>
               <td>{{ user_names.get(row.giver_id, '—') }}</td>
               <td>{{ user_names.get(row.accepter_id, '—') if row.accepter_id else '—' }}</td>
               <td>{{ ru_date(row.accepting_date) }}</td>

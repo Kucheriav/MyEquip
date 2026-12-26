@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -5,10 +7,11 @@ from typing import List
 
 from app.database import get_db
 from app.crud import UserCRUD
-from app.schemas.user_schema import UserCreate, UserUpdate, UserResponse
+from app.schemas.user_schema import PasswordSetRequest, UserCreate, UserUpdate, UserResponse
 from app.dependencies import require_auth
 from app.models import User, ClubMember
-from app.services import access_service
+from app.services import access_service, auth_service
+from app.services.phone_service import normalize_phone
 
 router = APIRouter(prefix="/api/users", tags=["users"], dependencies=[Depends(require_auth)])
 user_crud = UserCRUD()
@@ -50,6 +53,7 @@ def create_user(
     if user.club_id is None:
         raise HTTPException(status_code=400, detail="club_id is required: a tourist belongs to a club")
     access_service.ensure_leader(db, current_user, user.club_id)
+    user.phone = normalize_phone(user.phone)
 
     # Email is optional: only check for duplicates when one is given
     if user.email:
@@ -61,7 +65,8 @@ def create_user(
     if user_crud.get_by_phone(db, phone=user.phone):
         raise HTTPException(status_code=400, detail="This phone number is already registered")
 
-    payload = user.model_dump(exclude={"club_id"})
+    # Passwords are never taken from this form: people set their own at registration.
+    payload = user.model_dump(exclude={"club_id", "pswd_hash"})
     db_user = User(**payload)
     db.add(db_user)
     db.commit()
@@ -109,16 +114,22 @@ def get_all_users(
         .distinct()
     )
     if q and q.strip():
-        pattern = f"%{q.strip()}%"
-        query = query.filter(
-            or_(
-                User.surname.ilike(pattern),
-                User.name.ilike(pattern),
-                User.last_name.ilike(pattern),
-                User.phone.ilike(pattern),
-                User.email.ilike(pattern),
-            )
-        )
+        text = q.strip()
+        pattern = f"%{text}%"
+        conditions = [
+            User.surname.ilike(pattern),
+            User.name.ilike(pattern),
+            User.last_name.ilike(pattern),
+            User.phone.ilike(pattern),
+            User.email.ilike(pattern),
+        ]
+        digits = re.sub(r"\D", "", text)
+        if digits and re.fullmatch(r"[\d\s()+\-]+", text):
+            # "8 900…" must find the stored "+7 900…"
+            if digits.startswith("8"):
+                digits = "7" + digits[1:]
+            conditions.append(User.phone.ilike(f"%{digits}%"))
+        query = query.filter(or_(*conditions))
 
     return (
         query.order_by(User.surname, User.name, User.id)
@@ -144,11 +155,29 @@ def update_user(
         if other and other.id != user_id:
             raise HTTPException(status_code=400, detail="Email already registered")
     if user_update.phone:
+        user_update.phone = normalize_phone(user_update.phone)
         other = user_crud.get_by_phone(db, phone=user_update.phone)
         if other and other.id != user_id:
             raise HTTPException(status_code=400, detail="This phone number is already registered")
 
     return user_crud.update(db, db_obj=db_user, obj_in=user_update)
+
+
+@router.put("/{user_id}/password", status_code=204)
+def set_user_password(
+    user_id: int,
+    body: PasswordSetRequest,
+    current_user: User | None = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    """Leader sets a new password for a storekeeper of a club they lead."""
+    db_user = _get_visible_user(db, current_user, user_id)
+    _ensure_leader_of_user(db, current_user, db_user)
+    led = access_service.leader_club_ids(db, current_user) if current_user else set()
+    if not any(m.role == "storekeeper" and m.club_id in led for m in db_user.memberships):
+        raise HTTPException(status_code=403, detail="Only a storekeeper of your club can get a new password")
+    auth_service.set_password(db, db_user, body.password)
+    return None
 
 
 @router.delete("/{user_id}", status_code=204)

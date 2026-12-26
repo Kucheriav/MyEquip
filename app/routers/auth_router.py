@@ -63,6 +63,31 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
     return TokenResponse(access_token=auth_service.create_access_token(user))
 
 
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/password", response_model=TokenResponse)
+def change_own_password(
+    request: PasswordChangeRequest,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
+    """Change my own password (the current one is required).
+
+    Returns a fresh token: the sessions opened before the change stop working."""
+    if current_user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    if not auth_service.verify_password(request.current_password, current_user.pswd_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    try:
+        auth_service.set_password(db, current_user, request.new_password)
+    except AuthError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return TokenResponse(access_token=auth_service.create_access_token(current_user))
+
+
 @router.get("/me", response_model=UserResponse)
 def me(current_user: User | None = Depends(get_current_user_optional)):
     """Return the authenticated user (401 if no valid token)"""

@@ -1241,37 +1241,47 @@ def main():
 
     active_page = browser.get(
         f"{BASE_URL}/app/distributions", params={"view": "active"})
-    check("the active page groups by recipient and model",
+    check("the active page shows the recipient with the models and the comment",
           batch_model in active_page.text
-          and "Принять отмеченные" in active_page.text)
-    batch_checkbox = re.search(
-        r'name="distribution_ids"\s+value="([^"]+)"[\s\S]{0,300}?'
-        + re.escape(batch_model), active_page.text)
-    batch_ids = batch_checkbox.group(1) if batch_checkbox else ""
-    check("the grouped row carries both distribution ids",
-          len(batch_ids.split(",")) == 2, batch_ids)
+          and "Принять отмеченные" in active_page.text
+          and "Принять всё" in active_page.text
+          and "веб-партия" in active_page.text)
+    active_now = api.get(f"{BASE_URL}/api/distributions/active/", headers=auth).json()
+    batch_unit_ids = {unit["id"] for unit in batch_units}
+    batch_rows = [row for row in active_now
+                  if row["getter_id"] == tourist_id and row["item_id"] in batch_unit_ids]
+    batch_ids = [str(row["id"]) for row in batch_rows]
+    row_values = re.findall(r'name="distribution_ids"\s+value="([^"]+)"', active_page.text)
+    check("the recipient row carries both batch distribution ids",
+          len(batch_ids) == 2
+          and any(set(batch_ids) <= set(value.split(",")) for value in row_values),
+          row_values)
 
     batch_accept = browser.post(
         f"{BASE_URL}/app/distributions/accept-batch",
         allow_redirects=False, data={
-            "distribution_ids": batch_ids,
+            "distribution_ids": ",".join(batch_ids),
             "accepting_date": date.today().isoformat(),
             "view": "active",
             "csrf_token": csrf,
         })
-    check("the checked group is accepted in one action",
+    check("the batch is accepted in one action",
           batch_accept.status_code == 303
           and "ok=accepted_batch" in batch_accept.headers.get("location", ""),
           f"{batch_accept.status_code} {batch_accept.headers.get('location')}")
     accepted_batch = [
         api.get(f"{BASE_URL}/api/distributions/{distribution_id}",
                 headers=auth).json()
-        for distribution_id in batch_ids.split(",") if distribution_id
+        for distribution_id in batch_ids
     ]
-    check("both grouped distributions are returned",
+    check("both batch distributions are returned",
           len(accepted_batch) == 2
           and all(row["status"] == "returned" for row in accepted_batch),
           accepted_batch)
+    batch_card = browser.get(
+        f"{BASE_URL}/app/items/{batch_rows[0]['item_id']}")
+    check("the item card history shows the issue comment",
+          "веб-партия" in batch_card.text)
 
     # ---------- 9e. Duplicate and delete items ----------
     duplicate_batch = browser.post(
@@ -1503,17 +1513,12 @@ def main():
     check("access page lists the new storekeeper", "Завхозов" in team_with_sk.text)
     check("invite history marks the code as used", web_invite in team_with_sk.text)
 
-    granted = browser.post(
-        f"{BASE_URL}/app/team/storekeepers", allow_redirects=False,
-        data={"club_id": club_id, "user_id": new_person_id, "csrf_token": csrf})
-    check("leader grants storekeeper rights through the web form",
-          granted.status_code == 303
-          and "ok=member_added" in granted.headers.get("location", ""),
-          f"{granted.status_code} {granted.headers.get('location')}")
+    check("the access page has no direct storekeeper grant",
+          "Назначить завхоза" not in team_with_sk.text)
+    sk_edit_page = browser.get(f"{BASE_URL}/app/people/{sk_id}/edit")
+    check("the leader can reset a storekeeper's password on the person page",
+          f'action="/app/people/{sk_id}/password"' in sk_edit_page.text)
     members = api.get(f"{BASE_URL}/api/clubs/{club_id}/members", headers=auth).json()
-    check("the granted person is a storekeeper of the club",
-          any(m["user_id"] == new_person_id and m["role"] == "storekeeper" for m in members),
-          members)
 
     removed = browser.post(
         f"{BASE_URL}/app/team/storekeepers/{club_id}/{sk_id}/remove",

@@ -177,6 +177,19 @@ MESSAGES = {
         "Выбранные вещи принадлежат разным клубам",
     "Too many items in one issue (max 100)":
         "Слишком много единиц в одной выдаче (максимум 100)",
+    "Password must be at least 8 characters":
+        "Пароль должен быть не короче 8 символов",
+    "Password must be at most 72 bytes":
+        "Пароль слишком длинный: не больше 72 байт",
+    "Current password is incorrect": "Текущий пароль введён неверно",
+    "Only a storekeeper of your club can get a new password":
+        "Пароль можно сбросить только завхозу вашего клуба",
+    "A storekeeper can only be added by invite":
+        "Завхоза можно добавить только по инвайту для завхоза",
+    "Person already works in this club": "Этот человек уже работает в клубе",
+    "Session expired, please log in again": "Сессия истекла, войдите снова",
+    "This person belongs to another club: use the invite of that club":
+        "Эта запись относится к другому клубу: нужен инвайт для завхоза именно этого клуба",
 }
 
 
